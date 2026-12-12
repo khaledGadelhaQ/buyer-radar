@@ -83,7 +83,7 @@ const leads: Base[] = [
     lastShipment: '2026-11-21',
     matchedSuppliers: [RAVI(142), CHENAB(61)],
     topSuppliers: [RAVI(142), CHENAB(61), sup('Anatolia Bath Textiles (sample)', 'Turkey', 58), sup('Kaveri Cotton Exports (sample)', 'India', 33)],
-    importsFromPakistan: true,
+    importsFromHome: true,
   }),
   base('saltmarsh-home', 'Saltmarsh Home Co.', 'United States', 'brand', 88, 'Coastal-style home textiles sold online and through boutiques', [
     'Imports beach and bath towels from a Pakistani competitor every month',
@@ -96,7 +96,7 @@ const leads: Base[] = [
     lastShipment: '2026-12-02',
     matchedSuppliers: [MARGALLA(74)],
     topSuppliers: [MARGALLA(74), sup('Lisbon Weave Ltd (sample)', 'Portugal', 15)],
-    importsFromPakistan: true,
+    importsFromHome: true,
   }),
   base('northgate-bath-supply', 'Northgate Bath Supply Ltd', 'United Kingdom', 'wholesaler', 81, 'Towels, robes and bath linen for UK retailers and spas', [
     'Wholesales towels and bathrobes to independent UK retailers',
@@ -116,7 +116,7 @@ const leads: Base[] = [
     lastShipment: '2026-10-30',
     matchedSuppliers: [CHENAB(38)],
     topSuppliers: [sup('Guangdong Housewares Co. (sample)', 'China', 201), sup('Delta Plastics Works (sample)', 'Vietnam', 77), CHENAB(38)],
-    importsFromPakistan: true,
+    importsFromHome: true,
   }),
   base('pinecrest-trading', 'Pinecrest Trading Inc.', 'United States', 'importer', 72, 'Imports textiles and housewares for discount chains', [
     'Imports towels by the container for discount retail',
@@ -129,7 +129,7 @@ const leads: Base[] = [
     lastShipment: '2026-12-05',
     matchedSuppliers: [RAVI(27), MARGALLA(12)],
     topSuppliers: [sup('Shenzhen Value Goods (sample)', 'China', 512), sup('Dhaka Knit Exports (sample)', 'Bangladesh', 188), RAVI(27)],
-    importsFromPakistan: true,
+    importsFromHome: true,
   }),
   base('kestrel-hospitality-supply', 'Kestrel Hospitality Supply', 'United Kingdom', 'distributor', 68, 'Linen and amenities for hotels and serviced apartments', [
     'Distributes hotel towels in volume to UK hotel chains',
@@ -149,7 +149,7 @@ const leads: Base[] = [
     lastShipment: '2026-08-14',
     matchedSuppliers: [sup('Anatolia Bath Textiles (sample)', 'Turkey', 19)],
     topSuppliers: [sup('Anatolia Bath Textiles (sample)', 'Turkey', 19), sup('Lisbon Weave Ltd (sample)', 'Portugal', 3)],
-    importsFromPakistan: false,
+    importsFromHome: false,
   }),
   base('oakmoor-outdoor', 'Oakmoor Outdoor', 'United States', 'retailer', 44, 'Camping and outdoor gear, including microfibre towels', [
     'Imports travel towels, but mostly microfibre rather than cotton terry',
@@ -161,7 +161,7 @@ const leads: Base[] = [
     lastShipment: '2026-09-09',
     matchedSuppliers: [MARGALLA(4)],
     topSuppliers: [sup('Ningbo Outdoor Gear (sample)', 'China', 49), MARGALLA(4)],
-    importsFromPakistan: true,
+    importsFromHome: true,
   }),
 ];
 

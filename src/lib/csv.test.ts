@@ -39,7 +39,7 @@ describe('leadsToCsv', () => {
         lastShipment: '2026-11-01',
         matchedSuppliers: [{ name: 'Rival Mills (sample)', country: 'Pakistan', shipments: 12, url: 'https://records.example/s' }],
         topSuppliers: [],
-        importsFromPakistan: true,
+        importsFromHome: true,
       },
       contact: { emails: ['x@a.example', 'y@a.example'], phones: [], socials: [], contactPage: null },
       people: [{ name: 'Pat Example', title: 'Buyer', linkedinUrl: 'https://linkedin.example/in/pat', location: null }],

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { OlostepError } from '@/lib/olostep';
 import { runPipeline } from '@/lib/pipeline/run';
 import { saveRun } from '@/lib/runs';
 import type { RunEvent } from '@/lib/types';
@@ -49,7 +50,15 @@ export async function POST(req: Request) {
       try {
         await saveRun(await runPipeline(parsed.data, emit));
       } catch (err) {
-        emit({ type: 'error', message: err instanceof Error ? err.message : 'The run failed' });
+        console.error(err);
+        // Olostep's reply stays in the server log; the browser gets a plain message.
+        const message =
+          err instanceof OlostepError
+            ? `The web data service answered with an error (${err.status}) while reading a page. Please try again.`
+            : err instanceof Error
+              ? err.message
+              : 'The run failed';
+        emit({ type: 'error', message });
       } finally {
         busy = false;
         if (open) controller.close();

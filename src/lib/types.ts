@@ -36,7 +36,13 @@ export interface CustomsRecord {
   matchedSuppliers: SupplierLink[];
   /** The buyer's largest suppliers overall. */
   topSuppliers: SupplierLink[];
-  importsFromPakistan: boolean;
+  /** True when the buyer already imports from the exporter's own country. */
+  importsFromHome: boolean;
+  /**
+   * What the buyer's own record shows it imports: the full product name ("terry towels") when a
+   * shipment line has every word, else just the product noun ("towels"). Absent when unproven.
+   */
+  product?: string | null;
 }
 
 export interface ExporterProfile {
@@ -135,6 +141,8 @@ export interface Run {
   creditsUsed: number;
   startedAt: string;
   finishedAt: string;
+  /** Olostep monitor created for this run by the weekly watch, if any. */
+  monitorId?: string;
 }
 
 export type Emit = (event: RunEvent) => void;

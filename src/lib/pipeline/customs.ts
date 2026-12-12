@@ -126,6 +126,22 @@ export function productMatch(page: TradePage, m: ProductMatcher): { lines: Produ
   return { lines, share: total ? lines.reduce((n, p) => n + p.shipments, 0) / total : 0 };
 }
 
+/**
+ * What matched lines prove. The full term ("terry towels") only when one line carries every word
+ * of it; otherwise just the noun that matched ("towels"), so the claim never says more than the
+ * record does.
+ */
+export function productClaim(lines: ProductLine[], terms: string[], m: ProductMatcher): string | null {
+  if (!lines.length) return null;
+  const texts = lines.map((l) => `${l.sample} ${l.description}`.toLowerCase());
+  for (const term of terms) {
+    const stems = term.toLowerCase().split(/\s+/).map((w) => w.replace(/s$/, '')).filter(Boolean);
+    if (texts.some((t) => stems.every((s) => t.includes(s)))) return term;
+  }
+  const stem = texts.map((t) => m.any.exec(t)?.[1]).find(Boolean) ?? m.primary.exec(texts.join(' '))?.[1];
+  return stem ? `${stem}s` : null;
+}
+
 /** Up to ~140 characters of a product line around the matched product word. */
 export function productProof(line: ProductLine, m: ProductMatcher): string {
   const text = m.any.test(line.sample) ? line.sample : line.description;
@@ -147,6 +163,14 @@ export const toSupplierLink = (r: TradeRow): SupplierLink => ({
   shipments: r.shipments,
   url: CUSTOMS_SITE + r.path,
 });
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "12/07/2026" (US order, as the customs site prints it) -> "7 Dec 2026". */
+export function formatDate(date: string | null): string | null {
+  if (!date) return null;
+  const [mm, dd, yyyy] = date.split('/').map(Number);
+  return MONTHS[mm - 1] && dd && yyyy ? `${dd} ${MONTHS[mm - 1]} ${yyyy}` : date;
+}
 
 /** Months between a MM/DD/YYYY date and now. Infinity when unknown. */
 export function monthsSince(date: string | null, now = new Date()): number {
@@ -171,6 +195,6 @@ export function fitScore(c: CustomsRecord, productOnRecord: boolean, now = new D
   if (months <= 12) score += 10;
   else if (months <= 24) score += 5;
   else if (months > 36) score -= 10; // may no longer be importing
-  if (c.importsFromPakistan) score += 10;
+  if (c.importsFromHome) score += 10;
   return Math.max(0, Math.min(100, score));
 }

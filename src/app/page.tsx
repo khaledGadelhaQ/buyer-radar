@@ -183,7 +183,14 @@ export default function Page() {
               title="Buyers"
               aside={
                 view.run
-                  ? [`${view.leads.length} found`, duration(view.run), `${view.credits.total} credits`].filter(Boolean).join(' · ')
+                  ? [
+                      `${view.leads.length} found`,
+                      `${view.leads.filter((l) => l.contact?.emails.length || l.people.length).length} with a contact`,
+                      duration(view.run),
+                      `${view.credits.total} Olostep credits`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
                   : `${view.leads.length} so far, best fit first`
               }
             >

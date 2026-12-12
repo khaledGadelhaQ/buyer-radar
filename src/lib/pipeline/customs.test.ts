@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { domainMatches, emailsIn, quoteInText, sameAddress, titleRank } from './run';
-import { fitScore, looksLikeBuyer, monthsSince, parseTradePage, productMatch, productMatcher, productProof } from './customs';
+import { formatDate, fitScore, looksLikeBuyer, monthsSince, parseTradePage, productClaim, productMatch, productMatcher, productProof } from './customs';
 
 const fixture = (name: string) => readFileSync(path.join(__dirname, '__fixtures__', name), 'utf8');
 
@@ -51,6 +51,14 @@ describe('parseTradePage', () => {
     expect(productMatch({ ...page, products: [underwear] }, m).lines).toEqual([]);
   });
 
+  it('claims the full product name only when a shipment line has every word', () => {
+    const m = productMatcher(['terry towels']);
+    const line = (sample: string) => ({ code: '6302', description: '', shipments: 1, sample });
+    expect(productClaim([line('100% Cotton Terry Towels Hs Code 6302.60')], ['terry towels'], m)).toBe('terry towels');
+    expect(productClaim([line('Microfiber Towel Wash Brush')], ['terry towels'], m)).toBe('towels');
+    expect(productClaim([], ['terry towels'], m)).toBeNull();
+  });
+
   it('ignores the recent-shipments table, where the number is a weight', () => {
     const md = fixture('supplier.md');
     const page = parseTradePage(md, 'company');
@@ -77,7 +85,7 @@ describe('scoring', () => {
       {
         ...base,
         lastShipment: '12/07/2026',
-        importsFromPakistan: true,
+        importsFromHome: true,
         matchedSuppliers: [
           { name: 'A', country: 'India', shipments: 812, url: 'a' },
           { name: 'B', country: 'Pakistan', shipments: 90, url: 'b' },
@@ -90,7 +98,7 @@ describe('scoring', () => {
       {
         ...base,
         lastShipment: '03/01/2019',
-        importsFromPakistan: false,
+        importsFromHome: false,
         matchedSuppliers: [{ name: 'A', country: 'India', shipments: 1, url: 'a' }],
       },
       false,
@@ -103,6 +111,7 @@ describe('scoring', () => {
   it('measures recency', () => {
     expect(monthsSince('12/07/2026', now)).toBeLessThan(1);
     expect(monthsSince(null, now)).toBe(Infinity);
+    expect(formatDate('12/07/2026')).toBe('7 Dec 2026');
   });
 
   it('drops freight forwarders', () => {
@@ -124,6 +133,8 @@ describe('guards against wrong matches', () => {
   it('rejects a namesake company abroad unless the postal code matches', () => {
     expect(sameAddress('401 W Artesia Blvd, Los Angeles, CA, 90220, US', null)).toBe(true);
     expect(sameAddress('Hong Kong, HK', '11350 Norcom Road, Philadelphia, PA 19154')).toBe(false);
+    // The same 5-digit code alone is not enough: Italy and Germany use 5 digits too.
+    expect(sameAddress('Via Roma 12, Torino, 15033, IT', '900 Main St, Donora, Pa 15033, Us')).toBe(false);
     expect(sameAddress('PIAZZA INDUSTRIA 7/8, CASALE MONFERRATO, Al, 15033, IT', '7 8Th St, Donora, Pa 15033, Us')).toBe(true);
   });
 

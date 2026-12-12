@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { createMonitor } from '@/lib/olostep';
-import { loadRun } from '@/lib/runs';
+import { loadRun, saveRun } from '@/lib/runs';
 
 export const runtime = 'nodejs';
 
@@ -16,6 +16,8 @@ export async function POST(req: Request) {
   if (!parsed.success) return Response.json({ error: 'Enter a valid email address' }, { status: 400 });
   const run = await loadRun(parsed.data.runId);
   if (!run) return Response.json({ error: 'Run not found' }, { status: 404 });
+  // One monitor per run: each one keeps spending credits and sending email.
+  if (run.monitorId) return Response.json({ error: 'A weekly watch is already set up for this run.' }, { status: 409 });
 
   const counts = new Map<string, { name: string; n: number }>();
   for (const lead of run.leads) {
@@ -33,8 +35,10 @@ export async function POST(req: Request) {
       email: parsed.data.email,
       includeUrls: [top[0]],
     });
+    await saveRun({ ...run, monitorId: monitor.id });
     return Response.json({ id: monitor.id, status: monitor.status, watching: top[1].name });
   } catch (err) {
-    return Response.json({ error: err instanceof Error ? err.message : 'Could not create the monitor' }, { status: 502 });
+    console.error(err);
+    return Response.json({ error: 'Could not set up the weekly watch. Please try again.' }, { status: 502 });
   }
 }

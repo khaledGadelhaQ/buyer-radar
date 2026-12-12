@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { CUSTOMS_SITE, formatDate } from '@/lib/pipeline/customs';
 import type { CustomsRecord, Lead, SupplierLink } from '@/lib/types';
 import { ExtLink, shortUrl } from './ext-link';
 
@@ -65,7 +66,7 @@ function SupplierTable({ caption, rows }: { caption: string; rows: SupplierLink[
               <ExtLink href={r.url}>{r.name}</ExtLink>
             </td>
             <td className="py-0.5 pr-2 text-ink-2">{r.country ?? '-'}</td>
-            <td className="py-0.5 text-right font-mono">{r.shipments}</td>
+            <td className="py-0.5 text-right font-mono">{r.shipments.toLocaleString('en-US')}</td>
           </tr>
         ))}
       </tbody>
@@ -90,25 +91,30 @@ function CustomsBlock({ c }: { c: CustomsRecord }) {
           </>
         )}
         <dt className="text-ink-2">Shipments</dt>
-        <dd className="font-mono">{c.totalShipments ?? 'Not shown'}</dd>
+        <dd className="font-mono">{c.totalShipments?.toLocaleString('en-US') ?? 'Not shown'}</dd>
         <dt className="text-ink-2">Last shipment</dt>
-        <dd className="font-mono">{c.lastShipment ?? 'Not shown'}</dd>
+        <dd className="font-mono">{formatDate(c.lastShipment) ?? 'Not shown'}</dd>
       </dl>
-      {c.importsFromPakistan && (
-        <p className="mt-2 inline-block border border-go bg-go-tint px-1.5 py-px text-[12px] font-medium text-go">Already buys from Pakistan</p>
+      {c.importsFromHome && (
+        <p className="mt-2 inline-block border border-go bg-go-tint px-1.5 py-px text-[12px] font-medium text-go">Already buys from your country</p>
       )}
       <div className="grid items-start gap-x-6 @3xl:grid-cols-2">
         <SupplierTable caption="Buys from your competitors" rows={c.matchedSuppliers} />
-        <SupplierTable caption="Largest suppliers" rows={c.topSuppliers} />
+        <SupplierTable caption="Its largest suppliers overall" rows={c.topSuppliers} />
       </div>
     </div>
   );
 }
 
+/** True when no website of the company's own was found: the link is still its customs record. */
+const hasNoSite = (l: Lead) => l.url.startsWith(CUSTOMS_SITE);
+
 const matchedShipments = (l: Lead) => l.customs?.matchedSuppliers.reduce((n, s) => n + s.shipments, 0) ?? 0;
 
 function Detail({ lead, running, id }: { lead: Lead; running: boolean; id: string }) {
   const c = lead.contact;
+  const noSite = hasNoSite(lead);
+  const to = c?.emails.find((m) => EMAIL.test(m));
   return (
     <div id={id} className="grid gap-x-8 gap-y-4 border-t border-dashed border-rule-2 bg-paper/40 px-4 py-4 @3xl:grid-cols-2 @3xl:pl-12">
       {lead.customs && (
@@ -123,9 +129,11 @@ function Detail({ lead, running, id }: { lead: Lead; running: boolean; id: strin
             <li key={i}>{r}</li>
           ))}
         </ul>
-        <p className="mt-1.5 text-[12px] text-ink-2">
-          Found via <span className="font-mono">{lead.foundVia}</span>
-        </p>
+        {!lead.customs && (
+          <p className="mt-1.5 text-[12px] text-ink-2">
+            Found via <span className="font-mono">{lead.foundVia}</span>
+          </p>
+        )}
       </Part>
 
       <Part title="Evidence">
@@ -138,7 +146,11 @@ function Detail({ lead, running, id }: { lead: Lead; running: boolean; id: strin
                 {e.source && (
                   <p className="mb-0.5 text-[12px] text-ink-2">{e.source === 'customs' ? 'US customs record' : 'Their website'}</p>
                 )}
-                <blockquote className="border-l-2 border-navy pl-2.5 font-serif text-[15px] leading-snug">{e.quote}</blockquote>
+                <blockquote
+                  className={`border-l-2 border-navy pl-2.5 leading-snug [overflow-wrap:anywhere] ${e.source === 'customs' ? 'font-mono text-[12px]' : 'font-serif text-[15px]'}`}
+                >
+                  {e.quote}
+                </blockquote>
                 <p className="mt-0.5 pl-3 font-mono text-[12px]">
                   <ExtLink href={e.url} />
                 </p>
@@ -150,7 +162,7 @@ function Detail({ lead, running, id }: { lead: Lead; running: boolean; id: strin
 
       <Part title="Contact">
         {!c ? (
-          <Waiting>{running ? 'Contact page not read yet.' : 'No contact details found on their site.'}</Waiting>
+          <Waiting>{running ? 'Website not read yet.' : noSite ? 'We could not find this company\u2019s own website.' : 'No contact details found on their site.'}</Waiting>
         ) : (
           <dl className="space-y-1 text-[14px]">
             {c.emails.length > 0 && (
@@ -192,7 +204,7 @@ function Detail({ lead, running, id }: { lead: Lead; running: boolean; id: strin
               </div>
             )}
             {!c.emails.length && !c.phones.length && !c.socials.length && !c.contactPage && (
-              <Waiting>No contact details found on their site.</Waiting>
+              <Waiting>{noSite ? 'We could not find this company\u2019s own website.' : 'No email address is published on their site.'}</Waiting>
             )}
           </dl>
         )}
@@ -200,7 +212,7 @@ function Detail({ lead, running, id }: { lead: Lead; running: boolean; id: strin
 
       <Part title="People">
         {lead.people.length === 0 ? (
-          <Waiting>{running ? 'People search not done yet (runs for the top 3).' : 'No named buyer found. People search runs for the top 3.'}</Waiting>
+          <Waiting>{running ? 'People search not done yet.' : 'No named contact found.'}</Waiting>
         ) : (
           <ul className="space-y-1 text-[14px]">
             {lead.people.map((p) => (
@@ -228,8 +240,22 @@ function Detail({ lead, running, id }: { lead: Lead; running: boolean; id: strin
                   <span className="text-ink-2">Subject: </span>
                   <span className="font-medium">{lead.draft.subject}</span>
                 </p>
-                <CopyDraft text={`Subject: ${lead.draft.subject}\n\n${lead.draft.body}`} />
+                <span className="flex flex-wrap gap-2">
+                  {to && (
+                    <a
+                      href={`mailto:${to}?subject=${encodeURIComponent(lead.draft.subject)}&body=${encodeURIComponent(lead.draft.body)}`}
+                      className="border border-ink bg-ink px-2.5 py-1 text-[13px] font-medium text-white hover:bg-white hover:text-ink"
+                    >
+                      Open in email
+                    </a>
+                  )}
+                  <CopyDraft text={`Subject: ${lead.draft.subject}\n\n${lead.draft.body}`} />
+                </span>
               </div>
+              <p className="border-b border-rule px-3 py-1.5 text-[13px]">
+                <span className="text-ink-2">To: </span>
+                {to ? <span className="font-mono">{to}</span> : <span className="text-ink-2">no email found yet; send it through LinkedIn or their contact form</span>}
+              </p>
               <p className="max-w-[72ch] whitespace-pre-wrap px-3 py-2.5 text-[14px] leading-relaxed">{lead.draft.body}</p>
             </div>
           )}
@@ -274,7 +300,10 @@ export function LeadsTable({ leads, running }: { leads: Lead[]; running: boolean
                 <span className="[grid-area:rank] pt-0.5 text-right font-mono text-[13px] text-ink-2">{i + 1}</span>
                 <span className="[grid-area:score] flex items-center gap-2 @3xl:block">
                   <span className="sr-only">Fit score </span>
-                  <span className="font-mono text-[15px] font-medium tabular-nums">{lead.fitScore}</span>
+                  <span className="font-mono text-[15px] font-medium tabular-nums" title="Fit score out of 100, from customs facts">
+                    {lead.fitScore}
+                    <span className="text-[11px] font-normal text-ink-2">/100</span>
+                  </span>
                   <span aria-hidden className="block h-1.5 w-14 bg-rule @3xl:mt-1 @3xl:w-full">
                     <span className="block h-full bg-go" style={{ width: `${Math.max(0, Math.min(100, lead.fitScore))}%` }} />
                   </span>
@@ -297,7 +326,9 @@ export function LeadsTable({ leads, running }: { leads: Lead[]; running: boolean
                     </span>
                   )}
                 </span>
-                <span className="[grid-area:sells] text-[13px] leading-snug">{lead.sells}</span>
+                <span className="[grid-area:sells] text-[13px] leading-snug">
+                  {lead.sells || <span className="text-ink-2">{running ? '' : hasNoSite(lead) ? 'No website found' : 'Website not read'}</span>}
+                </span>
                 <span className="[grid-area:reason] text-[13px] leading-snug text-ink-2">{lead.reasons[0] ?? ''}</span>
                 <button
                   type="button"
