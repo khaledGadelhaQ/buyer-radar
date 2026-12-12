@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-paper: #f2eee3;
+  --color-sheet: #fffdf8;
+  --color-ink: #1b1f24;
+  --color-ink-2: #4f565e;
+  --color-rule: #d6cdb8;
+  --color-rule-2: #b3a88f;
+  --color-navy: #1d3b61;
+  --color-navy-tint: #e7ecf3;
+  --color-stamp: #a3311d;
+  --color-stamp-tint: #f8e9e4;
+  --color-go: #2b5c48;
+  --color-go-tint: #e4eee8;
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, Consolas, monospace;
+  --font-serif: var(--font-source-serif), Georgia, serif;
+}
+
+html {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-navy);
+  outline-offset: 2px;
+}
+
+.link {
+  color: var(--color-navy);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--color-navy) 35%, transparent);
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.link:hover {
+  text-decoration-color: currentColor;
+}
+
+/* Lead rows: stacked on narrow screens, one ledger line from 48rem (same breakpoint as Tailwind @3xl). */
+.lead-head {
+  display: none;
+}
+.lead-row {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  grid-template-areas:
+    "rank co score"
+    ". buyer buyer"
+    ". sells sells"
+    ". reason reason"
+    ". tog tog";
+  column-gap: 0.75rem;
+  row-gap: 0.35rem;
+}
+@container (min-width: 48rem) {
+  .lead-head,
+  .lead-row {
+    display: grid;
+    grid-template-columns: 1.5rem 4.75rem minmax(0, 1.45fr) 6.5rem minmax(0, 1.1fr) minmax(0, 1.4fr) 1.75rem;
+    grid-template-areas: "rank score co buyer sells reason tog";
+    column-gap: 1rem;
+    row-gap: 0;
+  }
+}
+
+/* Running step: a hatched checkbox, like a field being filled in. */
+.hatch {
+  background-image: repeating-linear-gradient(-45deg, var(--color-navy) 0 2px, transparent 2px 5px);
+  background-size: 14px 14px;
+  animation: hatch 1.2s linear infinite;
+}
+@keyframes hatch {
+  to { background-position: 14px 0; }
+}
+
+.row-in {
+  animation: row-in 260ms ease-out;
+}
+@keyframes row-in {
+  from { opacity: 0; transform: translateY(-3px); background-color: var(--color-navy-tint); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

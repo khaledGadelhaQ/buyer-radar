@@ -1,0 +1,143 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { domainMatches, emailsIn, quoteInText, sameAddress, titleRank } from './run';
+import { fitScore, looksLikeBuyer, monthsSince, parseTradePage, productMatch, productMatcher, productProof } from './customs';
+
+const fixture = (name: string) => readFileSync(path.join(__dirname, '__fixtures__', name), 'utf8');
+
+describe('parseTradePage', () => {
+  it('reads the customers of a supplier page', () => {
+    const page = parseTradePage(fixture('supplier.md'), 'company');
+    expect(page.name).toBe('Jasmine Towels');
+    expect(page.totalShipments).toBe(1109);
+    expect(page.lastShipment).toBe('12/07/2026');
+    expect(page.rows[0]).toEqual({
+      name: 'American Dawn',
+      path: '/company/american-dawn',
+      country: 'United States of America',
+      shipments: 812,
+    });
+    expect(page.rows.map((r) => r.name)).toContain('Jay Franco And Sons');
+    expect(page.rows.length).toBeGreaterThanOrEqual(7);
+  });
+
+  it('reads the suppliers of a company page', () => {
+    const page = parseTradePage(fixture('company.md'), 'supplier');
+    expect(page.name).toBe('American Dawn');
+    expect(page.address).toContain('Compton');
+    expect(page.totalShipments).toBe(11220);
+    expect(page.rows[0]).toEqual({
+      name: 'United Towel Exporters',
+      path: '/supplier/united-towel-exporters',
+      country: 'Pakistan',
+      shipments: 2976,
+    });
+  });
+
+  it('reads product lines and matches them to the exporter products', () => {
+    const page = parseTradePage(fixture('company.md'), 'supplier');
+    expect(page.products[0]).toMatchObject({ code: '6304.92.00.00', shipments: 172, sample: 'Cotton White Towels' });
+    const m = productMatcher(['terry towels', 'bathrobes']);
+    const { lines, share } = productMatch(page, m);
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+    expect(share).toBeGreaterThan(0.2);
+    expect(productProof(lines[0], m)).toBe('Cotton White Towels');
+    expect(m.any.test('polyester material')).toBe(false);
+    expect(m.any.test('Dyed Terry Hand Towels')).toBe(true);
+    expect(m.primary.test('linen, of terry toweling')).toBe(true);
+    // A broad tariff heading that merely lists bathrobes is not proof of the main product.
+    const underwear = { code: '6107', description: 'underpants, pajamas, bathrobes, knitted', shipments: 5, sample: 'Boxer briefs' };
+    expect(productMatch({ ...page, products: [underwear] }, m).lines).toEqual([]);
+  });
+
+  it('ignores the recent-shipments table, where the number is a weight', () => {
+    const md = fixture('supplier.md');
+    const page = parseTradePage(md, 'company');
+    const total = page.totalShipments ?? 0;
+    expect(page.rows.every((r) => r.shipments <= total)).toBe(true);
+  });
+
+  it('falls back to the heading when the title line is missing', () => {
+    const md = fixture('supplier.md').split('\n').slice(1).join('\n');
+    expect(parseTradePage(md, 'company').name).toBe('Jasmine Towels');
+  });
+
+  it('returns no rows for an unrelated page', () => {
+    expect(parseTradePage('Just a moment...\n\nChecking your browser', 'company').rows).toEqual([]);
+  });
+});
+
+describe('scoring', () => {
+  const now = new Date(2026, 11, 12);
+  const base = { url: 'u', address: null, totalShipments: 100, topSuppliers: [] };
+
+  it('ranks a recent, repeat buyer from two competitors above a stale one-off', () => {
+    const strong = fitScore(
+      {
+        ...base,
+        lastShipment: '12/07/2026',
+        importsFromPakistan: true,
+        matchedSuppliers: [
+          { name: 'A', country: 'India', shipments: 812, url: 'a' },
+          { name: 'B', country: 'Pakistan', shipments: 90, url: 'b' },
+        ],
+      },
+      true,
+      now,
+    );
+    const weak = fitScore(
+      {
+        ...base,
+        lastShipment: '03/01/2019',
+        importsFromPakistan: false,
+        matchedSuppliers: [{ name: 'A', country: 'India', shipments: 1, url: 'a' }],
+      },
+      false,
+      now,
+    );
+    expect(strong).toBe(99); // 30 + 24 + 10 + 15 + 10 + 10
+    expect(weak).toBe(22); // 30 + 2 - 10 (stale)
+  });
+
+  it('measures recency', () => {
+    expect(monthsSince('12/07/2026', now)).toBeLessThan(1);
+    expect(monthsSince(null, now)).toBe(Infinity);
+  });
+
+  it('drops freight forwarders', () => {
+    expect(looksLikeBuyer('Expeditors International')).toBe(false);
+    expect(looksLikeBuyer('Global Freight Forwarding')).toBe(false);
+    expect(looksLikeBuyer('American Dawn')).toBe(true);
+  });
+});
+
+describe('guards against wrong matches', () => {
+  it('accepts a website only when the domain is the company name', () => {
+    expect(domainMatches('American Dawn', 'https://americandawn.com/contact')).toBe(true);
+    expect(domainMatches('Kassatex', 'https://kassatex.com')).toBe(true);
+    expect(domainMatches('Macy S Merchandising Group', 'https://macysinc.com')).toBe(true);
+    expect(domainMatches('Monarch Brands', 'https://themonarchgroup.com')).toBe(false);
+    expect(domainMatches('Dillards Inc', 'https://tripadvisor.com')).toBe(false);
+  });
+
+  it('rejects a namesake company abroad unless the postal code matches', () => {
+    expect(sameAddress('401 W Artesia Blvd, Los Angeles, CA, 90220, US', null)).toBe(true);
+    expect(sameAddress('Hong Kong, HK', '11350 Norcom Road, Philadelphia, PA 19154')).toBe(false);
+    expect(sameAddress('PIAZZA INDUSTRIA 7/8, CASALE MONFERRATO, Al, 15033, IT', '7 8Th St, Donora, Pa 15033, Us')).toBe(true);
+  });
+
+  it('ranks purchasing staff above owners, and drops sales and warehouse roles', () => {
+    expect(titleRank('Purchasing Import Clerk')).toBe(0);
+    expect(titleRank('Founder')).toBe(1);
+    expect(titleRank('Director of Product Development')).toBe(2);
+    expect(titleRank('vp sales')).toBe(-1);
+    expect(titleRank('Warehouse Manager')).toBe(-1);
+  });
+
+  it('keeps only real emails and only quotes that are on the page', () => {
+    expect(emailsIn('Write to Sales@Example-Co.com or logo@2x.png, hi@sentry.io')).toEqual(['sales@example-co.com']);
+    expect(quoteInText('Bath towels, hand towels & washcloths', 'We sell bath towels, hand towels &amp; washcloths.')).toBe(false);
+    expect(quoteInText('High-absorbency bath towels', 'Our high absorbency bath towels are ...')).toBe(true);
+  });
+});

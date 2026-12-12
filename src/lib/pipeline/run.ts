@@ -1,0 +1,587 @@
+// The Buyer Radar pipeline. Fixed steps, each built on Olostep endpoints:
+//   profile  - /scrapes + llm_extract on the exporter's site
+//   discover - /scrapes + google-search parser to find competitors' customs pages, then /scrapes each
+//   qualify  - /scrapes each buyer's customs page, score from the facts
+//   contacts - /searches (people) for purchasing staff, google-search parser for the website
+//   draft    - /scrapes (markdown) + /scrapes (llm_extract) on the buyer's own site
+
+import { googleSearch, scrape, search, searchPeople, type Meter } from '../olostep';
+import type {
+  BuyerType,
+  CustomsRecord,
+  Draft,
+  Emit,
+  ExporterProfile,
+  Lead,
+  OlostepCall,
+  Person,
+  Run,
+  RunInput,
+  StepId,
+} from '../types';
+import {
+  CUSTOMS_SITE,
+  fitScore,
+  looksLikeBuyer,
+  parseTradePage,
+  productMatch,
+  productMatcher,
+  productProof,
+  toSupplierLink,
+  type TradeRow,
+} from './customs';
+
+const MAX_SUPPLIER_PAGES = 16;
+const MAX_BUYERS = 20;
+/** A competitor counts only if this share of its listed shipments is the exporter's product. */
+const MIN_PRODUCT_SHARE = 0.3;
+const PEOPLE_SEARCHES = 5; // 40 credits each when people are found, 0 when not
+const SITE_READS = 8; // 11 credits each
+const WEB_LEADS_PER_MARKET = 4;
+
+// Not buyers: marketplaces, directories, social and reference sites.
+const BLOCKED_DOMAINS = [
+  'importyeti.com', 'alibaba.com', 'amazon.com', 'ebay.com', 'walmart.com', 'etsy.com', 'indiamart.com',
+  'made-in-china.com', 'globalsources.com', 'tradeindia.com', 'yellowpages.com', 'yelp.com', 'linkedin.com',
+  'facebook.com', 'instagram.com', 'youtube.com', 'wikipedia.org', 'pinterest.com', 'reddit.com', 'x.com',
+  'twitter.com', 'medium.com', 'bloomberg.com', 'dnb.com', 'zoominfo.com', 'mapquest.com', 'bbb.org',
+  'opencorporates.com', 'linktr.ee', 'bizapedia.com', 'revenuebase.ai', 'importinfo.com', 'panjiva.com', 'volza.com', 'trademo.com', 'importgenius.com', 'seair.co.in',
+];
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '').toLowerCase();
+  } catch {
+    return '';
+  }
+};
+const isBlocked = (url: string) => {
+  const h = hostOf(url);
+  return !h || BLOCKED_DOMAINS.some((d) => h === d || h.endsWith('.' + d));
+};
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const strings = (v: unknown, max = 8): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.trim()).slice(0, max) : [];
+const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+
+async function pool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i]);
+      }
+    }),
+  );
+  return out;
+}
+
+// ---- profile ----
+
+const PROFILE_SCHEMA = {
+  type: 'object',
+  properties: {
+    company_name: { type: 'string' },
+    country: { type: 'string', description: 'Country where the company is based' },
+    summary: { type: 'string', description: 'Two sentences at most: what the company makes and for whom' },
+    products: { type: 'array', items: { type: 'string' }, description: 'Products the company makes, as named on the page' },
+    materials: { type: 'array', items: { type: 'string' } },
+    certifications: { type: 'array', items: { type: 'string' } },
+    capacity: { type: 'string', description: 'Production capacity if stated, else empty' },
+    customs_search_terms: {
+      type: 'array',
+      items: { type: 'string' },
+      description:
+        'One to three short generic names for the main products, as a shipping bill of lading would describe them, lower case, e.g. "terry towels", "soccer balls", "surgical scissors"',
+    },
+  },
+  required: ['company_name', 'products', 'customs_search_terms'],
+};
+
+async function readProfile(url: string, meter: Meter): Promise<ExporterProfile> {
+  const page = await scrape(url, { meter, extract: PROFILE_SCHEMA });
+  const j = (page.json ?? {}) as Record<string, unknown>;
+  const profile: ExporterProfile = {
+    company: str(j.company_name) || hostOf(url),
+    country: str(j.country) || 'Pakistan',
+    summary: str(j.summary),
+    products: strings(j.products, 12),
+    materials: strings(j.materials),
+    certifications: strings(j.certifications),
+    capacity: str(j.capacity) || null,
+    searchTerms: strings(j.customs_search_terms, 3).map((t) => t.toLowerCase()),
+    sourcePages: [url],
+  };
+  if (!profile.products.length || !profile.searchTerms.length) {
+    throw new Error(`Could not read any products from ${url}. Try the page that lists the products.`);
+  }
+  return profile;
+}
+
+// ---- discover ----
+
+interface Buyer {
+  name: string;
+  path: string;
+  matched: (TradeRow & { supplier: string; supplierPath: string; supplierCountry: string | null })[];
+}
+
+async function findCompetitorPages(profile: ExporterProfile, meter: Meter): Promise<string[]> {
+  // Competitors: makers of the same product in the main exporting countries.
+  const [main, second] = profile.searchTerms;
+  const queries = [
+    ...['pakistan', 'india', 'bangladesh', 'turkey'].map((c) => `site:importyeti.com/supplier ${main} ${c}`),
+    ...(second ? ['pakistan', 'india'].map((c) => `site:importyeti.com/supplier ${second} ${c}`) : []),
+  ];
+  const results = await Promise.all(queries.map((q) => googleSearch(q, { meter }).catch(() => [])));
+  const own = norm(profile.company).split(' ')[0];
+  const lists = results.map((list) =>
+    list
+      .map((r) => r.link.match(/^https:\/\/www\.importyeti\.com(\/supplier\/[^/?#]+)$/)?.[1])
+      .filter((p): p is string => !!p && !(own.length > 3 && p.includes(own))),
+  );
+  // Round-robin across queries so each product term and origin is represented.
+  const picked: string[] = [];
+  for (let i = 0; picked.length < MAX_SUPPLIER_PAGES && lists.some((l) => i < l.length); i++) {
+    for (const l of lists) {
+      if (l[i] && !picked.includes(l[i]) && picked.length < MAX_SUPPLIER_PAGES) picked.push(l[i]);
+    }
+  }
+  return picked;
+}
+
+const customsPage = (path: string, meter: Meter) =>
+  scrape(CUSTOMS_SITE + path, { meter, waitMs: 4000, country: 'US', timeoutMs: 60_000, retries: 1 });
+
+// ---- contacts ----
+
+// Who decides on a new supplier: purchasing staff first, then the people who run the company.
+const TITLE_TIERS = [
+  /purchas|buyer|buying|sourcing|procure|merchandis|supply chain|import/i,
+  /founder|owner|president|\bceo\b|chief executive|chairman|managing director|general manager|principal/i,
+  /product develop|operations|\bcoo\b/i,
+];
+const NOT_A_DECIDER = /sales|account|customer|warehouse|driver|design|marketing|assistant to|intern\b/i;
+
+/** Rank of a job title for supplier decisions: 0 is best, -1 means not relevant. */
+export function titleRank(title: string): number {
+  const tier = TITLE_TIERS.findIndex((re) => re.test(title));
+  return tier > 0 && NOT_A_DECIDER.test(title) ? -1 : tier;
+}
+
+const SUFFIX = /\b(inc|llc|ltd|limited|corp|corporation|co|company|the)\b/g;
+/** Name without legal form: "Dillards Inc" -> "dillards". */
+const coreName = (name: string) => norm(name).replace(SUFFIX, ' ').replace(/\s+/g, ' ').trim();
+
+/** True when a website's domain looks like the company's own: "American Dawn" ~ americandawn.com. */
+export function domainMatches(company: string, url: string): boolean {
+  const host = hostOf(url).replace(/[^a-z0-9.]/g, '');
+  const label = host.split('.')[0] ?? '';
+  const tokens = coreName(company).split(' ').filter(Boolean);
+  if (!label || !tokens.length) return false;
+  if (tokens.length > 1 && label.includes(tokens[0] + tokens[1])) return true;
+  // One distinctive word: the domain must start with it ("kassatex.com", not "themonarchgroup.com").
+  return tokens[0].length >= 6 && label.startsWith(tokens[0]);
+}
+
+const sameCompany = (a: string, b: string) => {
+  const x = coreName(a);
+  const y = coreName(b);
+  return !!x && !!y && (x === y || x.startsWith(y + ' ') || y.startsWith(x + ' '));
+};
+
+const regionNames = new Intl.DisplayNames(['en'], { type: 'region' });
+/** Country code at the end of a People Search headquarter string: "..., 90220, US" -> "US". */
+const hqCountry = (hq: string) => hq.match(/,\s*([A-Z]{2})\s*$/)?.[1] ?? null;
+
+/**
+ * Guards against namesakes: the People Search company must be in the US, or share a postal
+ * code with the address on the customs record.
+ */
+export function sameAddress(hq: string, customsAddress: string | null): boolean {
+  if (hqCountry(hq) === 'US') return true;
+  const zips = hq.match(/\b\d{5}\b/g) ?? [];
+  return zips.some((z) => (customsAddress ?? '').includes(z));
+}
+
+const firstSentence = (text: string) => {
+  const s = text.replace(/\s+/g, ' ').trim();
+  const end = s.search(/[.!?](\s|$)/);
+  return (end > 0 ? s.slice(0, end + 1) : s).slice(0, 220);
+};
+
+// ---- draft ----
+
+const BUYER_TYPES: BuyerType[] = ['importer', 'wholesaler', 'distributor', 'retailer', 'brand'];
+const toBuyerType = (v: unknown): BuyerType => BUYER_TYPES.find((t) => str(v).toLowerCase().includes(t)) ?? 'other';
+
+function siteSchema(profile: ExporterProfile, lead: Lead) {
+  const greeting = lead.people[0] ? `Address it to ${lead.people[0].name.split(' ')[0]}.` : 'Start with "Hello,".';
+  const origin = lead.customs?.matchedSuppliers[0]?.country;
+  const customsFact = lead.customs
+    ? `Include this sentence unchanged, it is a verified fact: "US customs records show ${lead.company} already imports ${profile.searchTerms[0]}${origin ? ` from ${origin}` : ''}."`
+    : '';
+  const about = [
+    `${profile.company} (${profile.country})`,
+    `makes ${profile.products.slice(0, 4).join(', ')}`,
+    profile.certifications.length ? `certifications: ${profile.certifications.slice(0, 3).join(', ')}` : '',
+  ]
+    .filter(Boolean)
+    .join('; ');
+  return {
+    type: 'object',
+    properties: {
+      company_name: { type: 'string', description: 'The company name as written on the page' },
+      sells_related_products: {
+        type: 'boolean',
+        description: `true only if the page shows this company sells, distributes or uses ${profile.searchTerms.join(', ')} or closely related products`,
+      },
+      what_they_sell: { type: 'string', description: 'One sentence on what this company sells and to whom' },
+      buyer_type: { type: 'string', description: 'One of: importer, wholesaler, distributor, retailer, brand, manufacturer, other' },
+      evidence_quote: {
+        type: 'string',
+        description: `One short sentence copied word for word from the page that shows they sell products like ${profile.searchTerms.join(' or ')}`,
+      },
+      fit_score: {
+        type: 'integer',
+        description: `0-100: how likely this company would buy ${profile.searchTerms.join(' or ')} from an overseas manufacturer`,
+      },
+      email_subject: { type: 'string', description: `Subject line for a first-contact email to this company from ${profile.company}` },
+      email_body: {
+        type: 'string',
+        description: `Write a first-contact email of at most 100 words to this company from ${about}. ${greeting} Mention one specific product line or customer segment named on this page. ${customsFact} End by offering a price list and samples. Plain tone, no flattery. Do not invent facts about either company.`,
+      },
+    },
+    required: ['sells_related_products', 'what_they_sell', 'buyer_type', 'evidence_quote', 'email_subject', 'email_body'],
+  };
+}
+
+/** Used when the buyer's site cannot be read. Every sentence comes from recorded facts. */
+function templateDraft(profile: ExporterProfile, lead: Lead): Draft {
+  const who = lead.people[0] ? `Hello ${lead.people[0].name.split(' ')[0]},` : 'Hello,';
+  const m = lead.customs?.matchedSuppliers[0];
+  const fact = m
+    ? `Public US customs records show ${lead.company} imports ${profile.searchTerms[0]} from ${m.country ?? 'overseas'}.`
+    : `I am writing because ${lead.company} sells products we manufacture.`;
+  const certs = profile.certifications.length ? ` We hold ${profile.certifications.slice(0, 2).join(' and ')}.` : '';
+  return {
+    subject: `${profile.searchTerms[0]} from ${profile.company}, ${profile.country}`,
+    body: `${who}\n\n${fact} ${profile.company} makes ${profile.products.slice(0, 3).join(', ')} in ${profile.country}.${certs}\n\nMay I send you our price list and samples?\n\nRegards,\n${profile.company}`,
+  };
+}
+
+/** Scrape a buyer's site once, no retries. Some sites answer only on the www host. */
+async function readSite(url: string, meter: Meter, extract?: Record<string, unknown>) {
+  const opts = { meter, extract, timeoutMs: extract ? 60_000 : 45_000, retries: 0 };
+  try {
+    return await scrape(url, opts);
+  } catch (err) {
+    const u = new URL(url);
+    if (!/invalid_url/.test((err as Error).message) || u.hostname.startsWith('www.')) throw err;
+    u.hostname = 'www.' + u.hostname;
+    return scrape(u.href, opts);
+  }
+}
+
+const EMAIL = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/gi;
+const NOT_EMAIL = /\.(png|jpe?g|gif|svg|webp)$|@(example|sentry|wixpress|domain|x+)\.|^(your|name|email|x+)@/i;
+
+export function emailsIn(text: string): string[] {
+  const found = (text.match(EMAIL) ?? []).map((e) => e.toLowerCase()).filter((e) => !NOT_EMAIL.test(e));
+  return [...new Set(found)].slice(0, 5);
+}
+
+/** True when the quote really appears in the page text (ignoring case, punctuation and spacing). */
+export function quoteInText(quote: string, text: string): boolean {
+  const q = norm(quote);
+  return q.length >= 12 && norm(text).includes(q);
+}
+
+// ---- the run ----
+
+export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
+  const startedAt = new Date().toISOString();
+  const calls: OlostepCall[] = [];
+  const leads = new Map<string, Lead>();
+  let step: StepId = 'profile';
+  const meter: Meter = (call) => {
+    calls.push(call);
+    emit({ type: 'call', step, call });
+  };
+  const begin = (s: StepId, message: string) => {
+    step = s;
+    emit({ type: 'step', step: s, status: 'start', message });
+  };
+  const done = (message: string) => emit({ type: 'step', step, status: 'done', message });
+  const log = (message: string) => emit({ type: 'log', step, message });
+  const put = (lead: Lead) => {
+    leads.set(lead.id, lead);
+    emit({ type: 'lead', lead });
+  };
+  const ranked = () => [...leads.values()].sort((a, b) => b.fitScore - a.fitScore);
+
+  // 1. profile
+  begin('profile', `Reading ${input.url}`);
+  const profile = await readProfile(input.url, meter);
+  emit({ type: 'profile', profile });
+  done(`${profile.company}: ${profile.searchTerms.join(', ')}`);
+
+  // 2. discover
+  begin('discover', `Searching US customs records for suppliers of ${profile.searchTerms.join(', ')}`);
+  const supplierPaths = await findCompetitorPages(profile, meter);
+  log(`Found ${supplierPaths.length} competitor suppliers. Reading who they ship to.`);
+  const buyers = new Map<string, Buyer>();
+  const words = productMatcher(profile.searchTerms.slice(0, 2));
+  await pool(supplierPaths, 6, async (path) => {
+    try {
+      const supplier = parseTradePage((await customsPage(path, meter)).markdown ?? '', 'company');
+      const share = productMatch(supplier, words).share;
+      if (share < MIN_PRODUCT_SHARE) {
+        log(`${supplier.name || path}: mostly other products, skipped`);
+        return;
+      }
+      const origin = (supplier.address ?? '').match(/\b(pakistan|india|bangladesh|china|turkey|vietnam)\b/i)?.[1] ?? null;
+      for (const row of supplier.rows) {
+        if (!looksLikeBuyer(row.name)) continue;
+        const b = buyers.get(row.path) ?? { name: row.name, path: row.path, matched: [] };
+        b.matched.push({ ...row, supplier: supplier.name, supplierPath: path, supplierCountry: origin });
+        buyers.set(row.path, b);
+      }
+      log(`${supplier.name}: ${supplier.rows.length} US customers, ${Math.round(share * 100)}% of shipments are ${profile.searchTerms[0]}`);
+    } catch (err) {
+      log(`Skipped ${path}: ${(err as Error).message.slice(0, 80)}`);
+    }
+  });
+  // A competitor can appear as a consignee of another competitor. It is not a buyer.
+  const competitorSlugs = new Set(supplierPaths.map((p) => p.split('/').at(-1)));
+  const shortlist = [...buyers.values()]
+    .filter((b) => !competitorSlugs.has(b.path.split('/').at(-1)))
+    .sort((a, b) => b.matched.reduce((n, m) => n + m.shipments, 0) - a.matched.reduce((n, m) => n + m.shipments, 0))
+    .slice(0, MAX_BUYERS);
+
+  // Other markets: customs data covers US imports only, so use web search there.
+  const webCandidates: { url: string; title: string; market: string; query: string }[] = [];
+  for (const market of input.markets.filter((m) => !/united states|usa/i.test(m))) {
+    const query = `${profile.searchTerms[0]} importer wholesale distributor ${market}`;
+    try {
+      const links = await search(query, { meter, limit: 10, excludeDomains: BLOCKED_DOMAINS });
+      const seen = new Set<string>([hostOf(input.url)]);
+      for (const l of links) {
+        const h = hostOf(l.url);
+        if (isBlocked(l.url) || seen.has(h)) continue;
+        seen.add(h);
+        webCandidates.push({ url: `https://${h}`, title: l.title, market, query });
+        if (seen.size > WEB_LEADS_PER_MARKET) break;
+      }
+    } catch (err) {
+      log(`Web search for ${market} failed: ${(err as Error).message.slice(0, 80)}`);
+    }
+  }
+  done(`${buyers.size} US importers buy from these competitors. Keeping the top ${shortlist.length}.`);
+
+  // 3. qualify
+  begin('qualify', `Reading the import record of ${shortlist.length} buyers`);
+  await pool(shortlist, 6, async (b) => {
+    const matchedSuppliers = b.matched
+      .map((m) => ({ name: m.supplier, country: m.supplierCountry, shipments: m.shipments, url: CUSTOMS_SITE + m.supplierPath }))
+      .sort((x, y) => y.shipments - x.shipments);
+    const customs: CustomsRecord = {
+      url: CUSTOMS_SITE + b.path,
+      address: null,
+      totalShipments: null,
+      lastShipment: null,
+      matchedSuppliers,
+      topSuppliers: [],
+      importsFromPakistan: matchedSuppliers.some((s) => /pakistan/i.test(s.country ?? '')),
+    };
+    let proof: string | null = null;
+    try {
+      const page = parseTradePage((await customsPage(b.path, meter)).markdown ?? '', 'supplier');
+      const lines = productMatch(page, words).lines;
+      if (page.products.length && !lines.length) {
+        log(`${b.name}: its record lists no ${profile.searchTerms[0]}, dropped`);
+        return;
+      }
+      proof = lines[0] ? productProof(lines[0], words) : null;
+      customs.address = page.address;
+      customs.totalShipments = page.totalShipments;
+      customs.lastShipment = page.lastShipment;
+      customs.topSuppliers = page.rows.slice(0, 6).map(toSupplierLink);
+      // The buyer's own record names each supplier's country.
+      for (const s of matchedSuppliers) {
+        s.country = page.rows.find((r) => CUSTOMS_SITE + r.path === s.url)?.country ?? s.country;
+      }
+      customs.importsFromPakistan ||= page.rows.some((r) => /pakistan/i.test(r.country ?? ''));
+    } catch (err) {
+      log(`No import record page for ${b.name}: ${(err as Error).message.slice(0, 80)}`);
+    }
+    const top = matchedSuppliers[0];
+    const pk = customs.topSuppliers.find((s) => /pakistan/i.test(s.country ?? ''));
+    const reasons = [
+      `Imported ${top.shipments.toLocaleString('en-US')} shipments from ${top.name}${top.country ? ` (${top.country})` : ''}, a ${profile.searchTerms[0]} supplier`,
+      matchedSuppliers.length > 1 ? `Buys from ${matchedSuppliers.length} suppliers of ${profile.searchTerms[0]}` : '',
+      proof ? `Its own import record lists: "${proof}"` : '',
+      pk ? `Already buys from Pakistan: ${pk.name} (${pk.shipments.toLocaleString('en-US')} shipments)` : '',
+      customs.lastShipment ? `Last shipment seen ${customs.lastShipment}` : '',
+    ].filter(Boolean);
+    put({
+      id: b.path,
+      url: customs.url,
+      company: b.name,
+      country: 'United States',
+      buyerType: 'importer',
+      sells: '',
+      fitScore: fitScore(customs, !!proof),
+      reasons,
+      evidence: [
+        ...matchedSuppliers.slice(0, 3).map((s) => ({
+          quote: `${b.name}: ${s.shipments.toLocaleString('en-US')} shipments from ${s.name}`,
+          url: s.url,
+          source: 'customs' as const,
+        })),
+        ...(proof ? [{ quote: proof, url: customs.url, source: 'customs' as const }] : []),
+      ],
+      foundVia: 'US customs records',
+      customs,
+      contact: null,
+      people: [],
+      draft: null,
+    });
+  });
+  done(`${leads.size} buyers scored from customs facts`);
+
+  // 4. contacts
+  begin('contacts', 'Looking up purchasing staff and websites');
+  await pool(ranked(), 6, async (lead) => {
+    const rank = ranked().findIndex((l) => l.id === lead.id);
+    let website = '';
+    let sells = '';
+    let people: Person[] = [];
+    let country = lead.country;
+    try {
+      if (rank < PEOPLE_SEARCHES) {
+        const hits = (await searchPeople({ current_employer: coreName(lead.company) }, { meter })).filter(
+          (h) =>
+            h.linkedin_url &&
+            sameCompany(h.company?.name ?? '', lead.company) &&
+            sameAddress(h.company?.headquarter ?? '', lead.customs?.address ?? null),
+        );
+        people = hits
+          .filter((h) => h.full_name && titleRank(h.title ?? '') >= 0)
+          .sort((a, b) => titleRank(a.title ?? '') - titleRank(b.title ?? ''))
+          .slice(0, 3)
+          .map((h) => ({ name: h.full_name ?? '', title: h.title ?? '', linkedinUrl: h.linkedin_url!, location: h.location ?? null }));
+        const co = hits[0]?.company;
+        website = co?.domain ? `https://${co.domain}` : co?.website && !isBlocked(co.website) ? co.website : '';
+        sells = co?.overview ? firstSentence(co.overview) : '';
+        const code = hqCountry(co?.headquarter ?? '');
+        if (code && code !== 'US') country = regionNames.of(code) ?? country;
+      }
+      if (!website) {
+        const place = (lead.customs?.address ?? '').split(',').slice(-3, -1).join(' ');
+        const results = await googleSearch(`${lead.company} ${place}`.trim(), { meter });
+        const hit = results.find((r) => !isBlocked(r.link) && domainMatches(lead.company, r.link));
+        if (hit) website = new URL(hit.link).origin;
+      }
+    } catch (err) {
+      log(`Contact lookup failed for ${lead.company}: ${(err as Error).message.slice(0, 80)}`);
+    }
+    put({
+      ...lead,
+      url: website && /^https?:\/\//.test(website) ? website : lead.url,
+      sells: sells || lead.sells,
+      country,
+      people,
+      contact: { emails: [], phones: [], socials: [], contactPage: null },
+    });
+  });
+  done(`${[...leads.values()].filter((l) => l.people.length).length} buyers with a named purchasing contact`);
+
+  // 5. draft: read each buyer's own site, verify a quote, draft the message.
+  const toRead = ranked()
+    .filter((l) => !l.url.startsWith(CUSTOMS_SITE))
+    .slice(0, SITE_READS);
+  begin('draft', `Reading ${toRead.length + webCandidates.length} buyer sites`);
+  await pool(toRead, 6, async (lead) => {
+    try {
+      const [text, extracted] = await Promise.all([
+        readSite(lead.url, meter).catch(() => null),
+        readSite(lead.url, meter, siteSchema(profile, lead)),
+      ]);
+      const j = (extracted.json ?? {}) as Record<string, unknown>;
+      const md = text?.markdown ?? '';
+      const quote = str(j.evidence_quote);
+      if (j.sells_related_products === false || j.sells_related_products === 'false') {
+        // Wrong website (a namesake). Keep the customs-backed lead, drop the site.
+        log(`${lead.url} does not look like ${lead.company}, ignored`);
+        const noSite = { ...lead, url: lead.customs?.url ?? lead.url, sells: '' };
+        put({ ...noSite, draft: templateDraft(profile, noSite) });
+        return;
+      }
+      put({
+        ...lead,
+        company: sameCompany(str(j.company_name), lead.company) ? str(j.company_name) : lead.company,
+        sells: str(j.what_they_sell) || lead.sells,
+        buyerType: toBuyerType(j.buyer_type) === 'other' ? lead.buyerType : toBuyerType(j.buyer_type),
+        evidence: quoteInText(quote, md) ? [...lead.evidence, { quote, url: lead.url, source: 'website' }] : lead.evidence,
+        contact: { emails: emailsIn(md), phones: [], socials: [], contactPage: null },
+        draft: str(j.email_body) ? { subject: str(j.email_subject), body: str(j.email_body) } : templateDraft(profile, lead),
+      });
+    } catch (err) {
+      const message = (err as Error).message;
+      log(`Could not read ${lead.url}: ${message.slice(0, 80)}`);
+      // A dead domain is not worth showing; fall back to the customs record link.
+      const url = /invalid_url/.test(message) ? (lead.customs?.url ?? lead.url) : lead.url;
+      put({ ...lead, url, draft: templateDraft(profile, lead) });
+    }
+  });
+  // Web-search leads have no customs record, so they are kept only with a verified quote.
+  await pool(webCandidates, 4, async (c) => {
+    try {
+      const stub: Lead = {
+        id: hostOf(c.url), url: c.url, company: c.title, country: c.market, buyerType: 'other', sells: '', fitScore: 0,
+        reasons: [], evidence: [], foundVia: `Web search: ${c.query}`, contact: null, people: [], draft: null,
+      };
+      const [text, extracted] = await Promise.all([
+        readSite(c.url, meter),
+        readSite(c.url, meter, siteSchema(profile, stub)),
+      ]);
+      const j = (extracted.json ?? {}) as Record<string, unknown>;
+      const md = text.markdown ?? '';
+      const quote = str(j.evidence_quote);
+      const type = toBuyerType(j.buyer_type);
+      if (type === 'other' || j.sells_related_products === false || !quoteInText(quote, md)) return;
+      put({
+        ...stub,
+        company: str(j.company_name) || hostOf(c.url),
+        buyerType: type,
+        sells: str(j.what_they_sell),
+        // No customs proof, so cap below the customs-backed leads.
+        fitScore: Math.round(Math.min(100, Math.max(0, Number(j.fit_score) || 0)) * 0.6),
+        reasons: [`Sells ${profile.searchTerms[0]} in ${c.market} (their site)`, 'No customs record: not a US importer'],
+        evidence: [{ quote, url: c.url, source: 'website' }],
+        contact: { emails: emailsIn(md), phones: [], socials: [], contactPage: null },
+        draft: { subject: str(j.email_subject), body: str(j.email_body) },
+      });
+    } catch (err) {
+      log(`Could not read ${c.url}: ${(err as Error).message.slice(0, 80)}`);
+    }
+  });
+  for (const lead of leads.values()) if (!lead.draft) put({ ...lead, draft: templateDraft(profile, lead) });
+  done(`${leads.size} leads ready`);
+
+  const run: Run = {
+    id: Date.now().toString(36),
+    input,
+    profile,
+    leads: ranked(),
+    calls,
+    creditsUsed: calls.reduce((n, c) => n + c.credits, 0),
+    startedAt,
+    finishedAt: new Date().toISOString(),
+  };
+  emit({ type: 'done', run });
+  return run;
+}

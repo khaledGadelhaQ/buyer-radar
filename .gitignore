@@ -1,0 +1,11 @@
+node_modules/
+.next/
+.env*
+/research/
+.cache/
+/runs/
+*.log
+*.tsbuildinfo
+next-env.d.ts
+AGENTS.md
+*.png
