@@ -209,18 +209,22 @@ const STATES: Record<string, string> = {
   'new jersey': 'nj', 'new mexico': 'nm', 'new york': 'ny', 'north carolina': 'nc', 'north dakota': 'nd', ohio: 'oh',
   oklahoma: 'ok', oregon: 'or', pennsylvania: 'pa', 'rhode island': 'ri', 'south carolina': 'sc', 'south dakota': 'sd',
   tennessee: 'tn', texas: 'tx', utah: 'ut', vermont: 'vt', virginia: 'va', washington: 'wa', 'west virginia': 'wv',
-  wisconsin: 'wi', wyoming: 'wy',
+  wisconsin: 'wi', wyoming: 'wy', 'district of columbia': 'dc',
 };
 const STATE_CODES = new Set(Object.values(STATES));
 
 /** US state of an address as a two-letter code, or null: "Vernon, California, 90058, US" -> "ca". */
 export function usState(address: string): string | null {
   const a = address.toLowerCase();
-  const named = Object.keys(STATES).filter((n) => new RegExp(`\\b${n}\\b`).test(a)).sort((x, y) => y.length - x.length)[0];
+  const parts = a.split(',').map((p) => p.trim());
+  // Street and city names contain state names ("Washington Ave", "Kansas City"), so a state counts
+  // only right before the ZIP code or as a whole comma-separated part. Codes win over names.
+  const beforeZip = [...a.matchAll(/\b([a-z]{2})[\s,-]+\d{5}\b/g)].map((m) => m[1]).find((c) => STATE_CODES.has(c));
+  if (beforeZip) return beforeZip;
+  const named = Object.keys(STATES).find((n) => new RegExp(`\\b${n}[\\s,-]+\\d{5}\\b`).test(a));
   if (named) return STATES[named];
-  // A two-letter code just before the ZIP code, or as its own comma-separated part.
-  const code = a.match(/\b([a-z]{2})[\s,-]+\d{5}\b/)?.[1] ?? a.split(',').map((p) => p.trim()).find((p) => STATE_CODES.has(p));
-  return code && STATE_CODES.has(code) ? code : null;
+  const part = parts.find((p) => STATE_CODES.has(p)) ?? parts.find((p) => p in STATES);
+  return part ? (STATES[part] ?? part) : null;
 }
 
 /**
@@ -235,8 +239,8 @@ export function sameAddress(hq: string, customsAddress: string | null): boolean 
   if (zip) return true;
   const a = usState(hq);
   const b = usState(customsAddress ?? '');
-  // No state on either side: nothing to contradict the exact name match.
-  return !a || !b ? true : a === b;
+  // No state on the customs record: nothing to check against. Otherwise the states must agree.
+  return !b ? true : a === b;
 }
 
 const firstSentence = (text: string) => {

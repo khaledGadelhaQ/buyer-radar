@@ -135,6 +135,17 @@ describe('guards against wrong matches', () => {
     expect(usState('4625 E 49TH ST, VERNON, California, 90058, US')).toBe('ca');
     expect(usState('710 Union St 586-948, Montebello, Ca 90640, Us')).toBe('ca');
     expect(usState('906 Hillcrest Drive North Sulphur Springs Tx-75482 - Usa')).toBe('tx');
+    // State names inside street and city names do not count.
+    expect(usState('1200 Washington Ave, Houston, TX, 77002, US')).toBe('tx');
+    expect(usState('200 N Michigan Ave, Chicago, IL 60611')).toBe('il');
+    expect(usState('Kansas City, MO 64105')).toBe('mo');
+    expect(usState('Delaware County, PA')).toBe('pa');
+    expect(usState('Washington, DC 20001')).toBe('dc');
+    expect(usState('123 Oak Dr, 75201 Dallas, TX')).toBe('tx');
+    expect(usState('Seattle, Washington, United States')).toBe('wa');
+    expect(usState('Los Angeles, United States')).toBe(null);
+    // A US company with no state cannot be tied to the record.
+    expect(sameAddress('Chicago, US', '2239 Rocky Hollow Ln , Katy, Tx 77450, Us')).toBe(false);
     // Same name, same state: accepted. Same name, other state: a namesake.
     expect(sameAddress('4625 E 49TH ST, VERNON, California, 90058, US', '710 Union St 586-948, Montebello, Ca 90640, Us')).toBe(true);
     expect(sameAddress('5356 N Lincoln Ave, Chicago, Illinois, 60625, US', '2239 Rocky Hollow Ln , Katy, Tx 77450, Us')).toBe(false);
