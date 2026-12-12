@@ -8,7 +8,7 @@ const serif = Source_Serif_4({ subsets: ['latin'], weight: ['400', '600', '700']
 
 export const metadata: Metadata = {
   title: 'Buyer Radar',
-  description: 'Finds foreign buyers for Pakistani exporters, with evidence. Web data by Olostep.',
+  description: 'Finds the importers who already buy what an exporter makes, with evidence. Web data by Olostep.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

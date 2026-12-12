@@ -101,6 +101,12 @@ const PROFILE_SCHEMA = {
       description:
         'One to three short generic names for the main products, as a shipping bill of lading would describe them, lower case, e.g. "terry towels", "soccer balls", "surgical scissors"',
     },
+    competitor_countries: {
+      type: 'array',
+      items: { type: 'string' },
+      description:
+        "The four countries that export the most of these products to the United States, largest first, as English country names. Include the company's own country if it is one of them.",
+    },
   },
   required: ['company_name', 'products', 'customs_search_terms'],
 };
@@ -117,6 +123,7 @@ async function readProfile(url: string, meter: Meter): Promise<ExporterProfile> 
     certifications: strings(j.certifications),
     capacity: str(j.capacity) || null,
     searchTerms: strings(j.customs_search_terms, 3).map((t) => t.toLowerCase()),
+    competitorCountries: strings(j.competitor_countries, 4),
     sourcePages: [url],
   };
   if (!profile.products.length || !profile.searchTerms.length) {
@@ -133,13 +140,25 @@ interface Buyer {
   matched: (TradeRow & { supplier: string; supplierPath: string; supplierCountry: string | null })[];
 }
 
-async function findCompetitorPages(profile: ExporterProfile, meter: Meter): Promise<string[]> {
-  // Competitors: makers of the same product in the main exporting countries.
+/**
+ * Search queries for competitor pages: makers of the same product anywhere, in the exporter's own
+ * country, and in the countries that ship the most of it to the US. The countries come from the
+ * exporter's profile, so this works for any product and origin. They only steer the search: every
+ * buyer is still proven by the customs record itself.
+ */
+export function competitorQueries(profile: Pick<ExporterProfile, 'searchTerms' | 'country' | 'competitorCountries'>): string[] {
   const [main, second] = profile.searchTerms;
-  const queries = [
-    ...['pakistan', 'india', 'bangladesh', 'turkey'].map((c) => `site:importyeti.com/supplier ${main} ${c}`),
-    ...(second ? ['pakistan', 'india'].map((c) => `site:importyeti.com/supplier ${second} ${c}`) : []),
+  const site = 'site:importyeti.com/supplier';
+  const countries = [...new Set([profile.country, ...(profile.competitorCountries ?? [])].map((c) => c.trim().toLowerCase()).filter(Boolean))].slice(0, 4);
+  return [
+    `${site} ${main}`,
+    ...countries.map((c) => `${site} ${main} ${c}`),
+    ...(second ? (countries.length ? countries.slice(0, 2) : ['']).map((c) => `${site} ${second} ${c}`.trim()) : []),
   ];
+}
+
+async function findCompetitorPages(profile: ExporterProfile, meter: Meter): Promise<string[]> {
+  const queries = competitorQueries(profile);
   const results = await Promise.all(queries.map((q) => googleSearch(q, { meter }).catch(() => [])));
   const own = norm(profile.company).split(' ')[0];
   const lists = results.map((list) =>
@@ -403,7 +422,10 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
         log(`${supplier.name || path}: mostly other products, skipped`);
         return;
       }
-      const origin = (supplier.address ?? '').match(/\b(pakistan|india|bangladesh|china|turkey|vietnam)\b/i)?.[1] ?? null;
+      // Supplier addresses end in a two-letter country code ("... Madurai Tn 625022 In").
+      const code = (supplier.address ?? '').match(/\b([A-Za-z]{2})\s*$/)?.[1].toUpperCase();
+      const named = code ? regionNames.of(code) : undefined;
+      const origin = named && named !== code && named !== 'Unknown Region' ? named : null;
       for (const row of supplier.rows) {
         if (!looksLikeBuyer(row.name)) continue;
         const b = buyers.get(row.path) ?? { name: row.name, path: row.path, matched: [] };

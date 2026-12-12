@@ -55,6 +55,8 @@ export interface ExporterProfile {
   capacity: string | null;
   /** Short generic product terms used to search customs records, e.g. "terry towels". */
   searchTerms: string[];
+  /** Countries whose makers of the same product were searched as competitors. A search hint only. */
+  competitorCountries?: string[];
   /** Pages of the exporter's site the profile was read from. */
   sourcePages: string[];
 }

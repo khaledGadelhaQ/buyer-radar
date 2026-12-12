@@ -3,7 +3,9 @@
 **Paste your website. Get the US importers who already buy what you make, with the customs records that prove it.**
 
 Built for the *Agents at Work* hackathon with [Olostep](https://www.olostep.com). Problem picked:
-**Lead Finder** (with **Personalized Outreach** folded in), for Pakistani exporters.
+**Lead Finder** (with **Personalized Outreach** folded in). It was built for Pakistani exporters
+and works for an exporter in any country: tested on a towel mill in Lahore and a tea company in
+Sri Lanka.
 
 ## Demo
 
@@ -27,13 +29,14 @@ Nobody reads those records by hand. Buyer Radar does.
 
 ## What it does
 
-1. **Reads your website** and works out what you make.
-2. **Finds your competitors** (mills making the same product in Pakistan, India, Bangladesh and
-   Turkey) in public US customs records.
+1. **Reads your website** and works out what you make, where you are, and which countries ship
+   the most of that product to the US.
+2. **Finds your competitors** (makers of the same product in your country and in those countries)
+   in public US customs records. No country or product is hard-coded.
 3. **Lists the US companies that import from them**, then opens each buyer's own import record to
    confirm it really lists your product.
 4. **Scores each buyer** from the facts: how much it buys from your competitors, from how many of
-   them, how recently, and whether it already buys from Pakistan.
+   them, how recently, and whether it already buys from your country.
 5. **Finds who to write to**: the buyer's website, emails published on it, and the purchasing staff
    or owners with their LinkedIn pages.
 6. **Drafts a first message** that names the buyer's own product line and the customs fact.
@@ -66,6 +69,15 @@ are ranked lower.
 
 Results change a little from run to run, because Google returns different competitor pages each time.
 
+### A second run: another country, another product
+
+Input: the website of a tea company in Sri Lanka. The agent chose black tea as the product and
+Argentina, China, India and Sri Lanka as the competitor countries, and returned **19 US tea buyers
+in 2 min 40 s for 372 credits**. The top of the list: Van Rees (168 shipments from a Shanghai
+exporter), The Coca-Cola Company, Green Shutter Teas, QTrade Teas & Herbs and Harney & Sons.
+Websites were found for 11 of the 19 and a published email for 4. No named staff passed the
+same-company checks in this run.
+
 ## How Olostep is used
 
 Olostep is the whole data layer and the reasoning layer. The app has one API key and no other
@@ -73,7 +85,7 @@ model provider.
 
 | Step | Olostep endpoint | Why this endpoint |
 |---|---|---|
-| Read the exporter's site | `POST /v1/scrapes` with `llm_extract` (JSON schema) | One call turns a marketing site into products, certifications, and the short product names a bill of lading would use |
+| Read the exporter's site | `POST /v1/scrapes` with `llm_extract` (JSON schema) | One call turns a marketing site into products, certifications, the short product names a bill of lading would use, and the countries to look for competitors in |
 | Find competitor pages | `POST /v1/scrapes` with the `@olostep/google-search` parser | Structured Google results for 1 credit each; we query `site:` for supplier pages by product and country |
 | Read customs records | `POST /v1/scrapes` (markdown, `wait_before_scraping`, US proxy) | The customs site is a JavaScript app behind bot protection. A plain HTTP request gets a 403; Olostep returns the rendered page |
 | Find staff | `POST /v1/searches` with `category: people` | Returns people at the company with title and LinkedIn URL, plus the company's domain and address, which we use to reject namesakes |

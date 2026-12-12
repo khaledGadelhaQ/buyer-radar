@@ -62,6 +62,9 @@ export function ProfileCard({ profile }: { profile: ExporterProfile }) {
                       <span className="font-mono text-[13px]">{t}</span>
                     </span>
                   ))}
+                  {profile.competitorCountries?.length ? (
+                    <span className="text-ink-2"> · competitors in {profile.competitorCountries.join(', ')}</span>
+                  ) : null}
                 </>
               ) : (
                 <span className="text-ink-2">No search terms</span>

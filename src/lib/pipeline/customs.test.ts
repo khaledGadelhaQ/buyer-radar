@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { domainMatches, emailsIn, quoteInText, sameAddress, titleRank, usState } from './run';
+import { competitorQueries, domainMatches, emailsIn, quoteInText, sameAddress, titleRank, usState } from './run';
 import { formatDate, fitScore, looksLikeBuyer, monthsSince, parseTradePage, productClaim, productMatch, productMatcher, productProof } from './customs';
 
 const fixture = (name: string) => readFileSync(path.join(__dirname, '__fixtures__', name), 'utf8');
@@ -167,5 +167,26 @@ describe('guards against wrong matches', () => {
     expect(emailsIn('Write to Sales@Example-Co.com or logo@2x.png, hi@sentry.io')).toEqual(['sales@example-co.com']);
     expect(quoteInText('Bath towels, hand towels & washcloths', 'We sell bath towels, hand towels &amp; washcloths.')).toBe(false);
     expect(quoteInText('High-absorbency bath towels', 'Our high absorbency bath towels are ...')).toBe(true);
+  });
+});
+
+describe('competitorQueries', () => {
+  it('searches the exporter\'s own country and the countries named for its product', () => {
+    const q = competitorQueries({ searchTerms: ['area rugs', 'carpets'], country: 'Egypt', competitorCountries: ['India', 'Turkey', 'Egypt', 'China'] });
+    expect(q).toEqual([
+      'site:importyeti.com/supplier area rugs',
+      'site:importyeti.com/supplier area rugs egypt',
+      'site:importyeti.com/supplier area rugs india',
+      'site:importyeti.com/supplier area rugs turkey',
+      'site:importyeti.com/supplier area rugs china',
+      'site:importyeti.com/supplier carpets egypt',
+      'site:importyeti.com/supplier carpets india',
+    ]);
+  });
+  it('still searches when no country is known', () => {
+    expect(competitorQueries({ searchTerms: ['cashew nuts', 'pepper'], country: '' })).toEqual([
+      'site:importyeti.com/supplier cashew nuts',
+      'site:importyeti.com/supplier pepper',
+    ]);
   });
 });

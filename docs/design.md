@@ -45,7 +45,7 @@ Fixed steps, in code. The model is used only where language understanding is nee
 | Step | What happens | Olostep call | Model? |
 |---|---|---|---|
 | profile | Read the exporter's site: products, certifications, short product names as a bill of lading would write them | `/scrapes` + `llm_extract` | yes |
-| discover | Find competitor mills in Pakistan, India, Bangladesh, Turkey on the customs site, read each one's customer list | `/scrapes` + `@olostep/google-search` parser, then `/scrapes` per competitor | no |
+| discover | Find makers of the same product on the customs site, in the exporter's country and in the countries the profile step named as the largest shippers of that product to the US (nothing hard-coded), then read each one's customer list | `/scrapes` + `@olostep/google-search` parser, then `/scrapes` per competitor | no |
 | qualify | Read each buyer's own import record. Keep it only if the record lists the product. Score from the facts | `/scrapes` per buyer | no |
 | contacts | Find staff and the company website | `/searches` (people), `@olostep/google-search` parser | no |
 | draft | Read the buyer's site, check it is the right company, quote it, write the message | `/scrapes` (markdown) + `/scrapes` + `llm_extract` | yes |
