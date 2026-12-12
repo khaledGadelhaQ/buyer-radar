@@ -5,6 +5,9 @@
 Built for the *Agents at Work* hackathon with [Olostep](https://www.olostep.com). Problem picked:
 **Lead Finder** (with **Personalized Outreach** folded in), for Pakistani exporters.
 
+**Demo video (70 seconds): [docs/demo.mp4](docs/demo.mp4)**. It is one live run, with the waiting
+part shown at 6x speed.
+
 ## The problem
 
 An export business in Lahore or Sialkot lives on finding foreign buyers. Today that means trade
@@ -39,7 +42,25 @@ Every claim on the screen links to the page it came from. You can download the l
 
 Input: the public website of a towel mill in Lahore. Nothing else.
 
-RUN_RESULT_PLACEHOLDER
+Result: **11 buyers in 2 min 36 s, 390 Olostep credits.** The top of the list:
+
+| # | Fit | Buyer | Proof from customs records | Its own record lists | Last shipment | Also found |
+|---|---|---|---|---|---|---|
+| 1 | 86 | BTG TEXTILES INC. | 111 shipments from M/S Hana Textiles (Bangladesh) | terry towels | 6 Dec 2026 | website, 2 named staff |
+| 2 | 86 | Emmebiesse | 103 shipments from Home & Hotel Textiles (Pakistan) | terry towels | 14 Nov 2026 | website, 3 named staff |
+| 3 | 78 | Texpert Linen | 2,795 shipments from Patel Towel Industries (Pakistan) | terry towels | 7 Dec 2026 | customs record only |
+| 4 | 77 | Costco Wholesale Canada | 878 shipments from Welspun Global Brands | terry towels | 7 Dec 2026 | customs record only |
+| 5 | 77 | Kassatex | 146 shipments from Al Tekstil Konfeksiyon San Ve Tic (Turkey) | terry towels | 7 Dec 2026 | website, email |
+| 6 | 72 | Monarch Brands | 219 shipments from Patel Towel Industries (Pakistan) | terry towels | 6 Dec 2026 | customs record only |
+| 7 | 70 | Frette | 79 shipments from Mameks Tekstil San Paz Ve Dis Tic (Turkey) | terry towels | 7 Dec 2026 | website |
+| 8 | 69 | Microcotton | 52 shipments from Annur Cotton Mills (India) | terry towels | 5 Sep 2026 | customs record only |
+
+The agent read up to 24 competitor pages, listed the US companies importing from them, and kept
+only those whose own import record lists the product and who imported in the last three years.
+Buyers whose website or staff could not be matched with confidence keep their customs record and
+are ranked lower.
+
+Results change a little from run to run, because Google returns different competitor pages each time.
 
 ## How Olostep is used
 
@@ -63,7 +84,17 @@ the screen, and an optional disk cache for development.
 
 ### Credits per run
 
-CREDITS_PLACEHOLDER
+The run above, measured:
+
+| Endpoint | Calls | Credits | Used for |
+|---|---|---|---|
+| `POST /scrapes (llm_extract)` | 8 | 80 | reading the exporter site and buyer sites, drafting |
+| `POST /scrapes (@olostep/google-search)` | 15 | 15 | finding competitor pages and buyer websites |
+| `POST /scrapes` | 55 | 55 | customs pages and buyer site text |
+| `POST /searches (people)` | 6 | 240 | staff at the top 6 buyers (40 each when people are found, 0 when not) |
+| **Total** | **84** | **390** | |
+
+People Search is most of the cost. `PEOPLE_SEARCHES` in `src/lib/pipeline/run.ts` sets how many buyers get it; with it at 0 a run costs about 150 credits.
 
 The live panel in the app shows calls and credits per endpoint as the run goes.
 
@@ -75,10 +106,12 @@ tests:
 - The fit score is arithmetic on customs facts, not a model's opinion. The reasons are shown.
 - A competitor counts only if at least 30% of its listed shipments are your product.
 - A buyer is dropped if its own import record does not list your product.
-- A website is accepted only if the domain matches the company name **and** the page shows related
-  products. A namesake is thrown away and the lead keeps only its customs record.
-- A person is shown only when People Search ties them to a company with the same name and a
-  matching address.
+- A website is accepted only if it is tied to the company (the domain matches the company name, or
+  People Search links it to a company with the same name in the same US state) **and** the page
+  shows related products. A namesake is thrown away and the lead keeps only its customs record.
+- A website that could not be read and checked is not shown.
+- A person is shown only when People Search ties them to a company with the same name and the
+  same ZIP code or US state as the customs record.
 - A quote from a website is shown only if those exact words are in the page text.
 - Emails come only from the buyer's own site. None are guessed.
 - The customs sentence in the draft is fixed text built from the record, not written by the model.
@@ -87,7 +120,7 @@ tests:
 
 US customs records are public. The app reads them from ImportYeti's public supplier and company
 pages. It reads only pages that the site's `robots.txt` allows, does not use the site's own search
-pages, reads at most 36 pages per run, and links every fact back to the page so the user can check
+pages, reads at most 48 pages per run, and links every fact back to the page so the user can check
 it at the source.
 
 ## Run it

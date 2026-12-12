@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { domainMatches, emailsIn, quoteInText, sameAddress, titleRank } from './run';
+import { domainMatches, emailsIn, quoteInText, sameAddress, titleRank, usState } from './run';
 import { formatDate, fitScore, looksLikeBuyer, monthsSince, parseTradePage, productClaim, productMatch, productMatcher, productProof } from './customs';
 
 const fixture = (name: string) => readFileSync(path.join(__dirname, '__fixtures__', name), 'utf8');
@@ -132,6 +132,12 @@ describe('guards against wrong matches', () => {
 
   it('rejects a namesake company abroad unless the postal code matches', () => {
     expect(sameAddress('401 W Artesia Blvd, Los Angeles, CA, 90220, US', null)).toBe(true);
+    expect(usState('4625 E 49TH ST, VERNON, California, 90058, US')).toBe('ca');
+    expect(usState('710 Union St 586-948, Montebello, Ca 90640, Us')).toBe('ca');
+    expect(usState('906 Hillcrest Drive North Sulphur Springs Tx-75482 - Usa')).toBe('tx');
+    // Same name, same state: accepted. Same name, other state: a namesake.
+    expect(sameAddress('4625 E 49TH ST, VERNON, California, 90058, US', '710 Union St 586-948, Montebello, Ca 90640, Us')).toBe(true);
+    expect(sameAddress('5356 N Lincoln Ave, Chicago, Illinois, 60625, US', '2239 Rocky Hollow Ln , Katy, Tx 77450, Us')).toBe(false);
     expect(sameAddress('Hong Kong, HK', '11350 Norcom Road, Philadelphia, PA 19154')).toBe(false);
     // The same 5-digit code alone is not enough: Italy and Germany use 5 digits too.
     expect(sameAddress('Via Roma 12, Torino, 15033, IT', '900 Main St, Donora, Pa 15033, Us')).toBe(false);

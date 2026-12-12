@@ -36,12 +36,12 @@ import {
   type TradeRow,
 } from './customs';
 
-const MAX_SUPPLIER_PAGES = 16;
-const MAX_BUYERS = 20;
+const MAX_SUPPLIER_PAGES = 24;
+const MAX_BUYERS = 24;
 /** A competitor counts only if this share of its listed shipments is the exporter's product. */
 const MIN_PRODUCT_SHARE = 0.3;
-const PEOPLE_SEARCHES = 5; // 40 credits each when people are found, 0 when not
-const SITE_READS = 8; // 11 credits each
+const PEOPLE_SEARCHES = 6; // 40 credits each when people are found, 0 when not
+const SITE_READS = 12; // 11 credits each
 const WEB_LEADS_PER_MARKET = 4;
 
 // Not buyers: marketplaces, directories, social and reference sites.
@@ -201,16 +201,42 @@ const regionNames = new Intl.DisplayNames(['en'], { type: 'region' });
 /** Country code at the end of a People Search headquarter string: "..., 90220, US" -> "US". */
 const hqCountry = (hq: string) => hq.match(/,\s*([A-Z]{2})\s*$/)?.[1] ?? null;
 
+const STATES: Record<string, string> = {
+  alabama: 'al', alaska: 'ak', arizona: 'az', arkansas: 'ar', california: 'ca', colorado: 'co', connecticut: 'ct',
+  delaware: 'de', florida: 'fl', georgia: 'ga', hawaii: 'hi', idaho: 'id', illinois: 'il', indiana: 'in', iowa: 'ia',
+  kansas: 'ks', kentucky: 'ky', louisiana: 'la', maine: 'me', maryland: 'md', massachusetts: 'ma', michigan: 'mi',
+  minnesota: 'mn', mississippi: 'ms', missouri: 'mo', montana: 'mt', nebraska: 'ne', nevada: 'nv', 'new hampshire': 'nh',
+  'new jersey': 'nj', 'new mexico': 'nm', 'new york': 'ny', 'north carolina': 'nc', 'north dakota': 'nd', ohio: 'oh',
+  oklahoma: 'ok', oregon: 'or', pennsylvania: 'pa', 'rhode island': 'ri', 'south carolina': 'sc', 'south dakota': 'sd',
+  tennessee: 'tn', texas: 'tx', utah: 'ut', vermont: 'vt', virginia: 'va', washington: 'wa', 'west virginia': 'wv',
+  wisconsin: 'wi', wyoming: 'wy',
+};
+const STATE_CODES = new Set(Object.values(STATES));
+
+/** US state of an address as a two-letter code, or null: "Vernon, California, 90058, US" -> "ca". */
+export function usState(address: string): string | null {
+  const a = address.toLowerCase();
+  const named = Object.keys(STATES).filter((n) => new RegExp(`\\b${n}\\b`).test(a)).sort((x, y) => y.length - x.length)[0];
+  if (named) return STATES[named];
+  // A two-letter code just before the ZIP code, or as its own comma-separated part.
+  const code = a.match(/\b([a-z]{2})[\s,-]+\d{5}\b/)?.[1] ?? a.split(',').map((p) => p.trim()).find((p) => STATE_CODES.has(p));
+  return code && STATE_CODES.has(code) ? code : null;
+}
+
 /**
- * Guards against namesakes: the People Search company must be in the US, or share a postal
- * code with the address on the customs record.
+ * Guards against namesakes. The People Search company must sit where the customs record says the
+ * buyer is: same ZIP code, or same US state. Abroad: postal code plus one more number.
  */
 export function sameAddress(hq: string, customsAddress: string | null): boolean {
-  if (hqCountry(hq) === 'US') return true;
-  // Abroad: the postal code and one more number (street number) must both match.
   const theirs = new Set((customsAddress ?? '').match(/\d+/g) ?? []);
   const shared = new Set((hq.match(/\d+/g) ?? []).filter((n) => theirs.has(n)));
-  return shared.size >= 2 && [...shared].some((n) => n.length === 5);
+  const zip = [...shared].some((n) => n.length === 5);
+  if (hqCountry(hq) !== 'US') return zip && shared.size >= 2;
+  if (zip) return true;
+  const a = usState(hq);
+  const b = usState(customsAddress ?? '');
+  // No state on either side: nothing to contradict the exact name match.
+  return !a || !b ? true : a === b;
 }
 
 const firstSentence = (text: string) => {
@@ -363,7 +389,8 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
   const supplierPaths = await findCompetitorPages(profile, meter);
   log(`Found ${supplierPaths.length} competitor suppliers. Reading who they ship to.`);
   const buyers = new Map<string, Buyer>();
-  const words = productMatcher(profile.searchTerms.slice(0, 2));
+  // Only the main product decides who is a buyer; the other terms just widen the competitor search.
+  const words = productMatcher(profile.searchTerms.slice(0, 1));
   await pool(supplierPaths, 6, async (path) => {
     try {
       const supplier = parseTradePage((await customsPage(path, meter)).markdown ?? '', 'company');
@@ -445,7 +472,7 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
         return;
       }
       proof = lines[0] ? productProof(lines[0], words) : null;
-      customs.product = productClaim(lines, profile.searchTerms.slice(0, 2), words);
+      customs.product = productClaim(lines, profile.searchTerms.slice(0, 1), words);
       customs.address = page.address;
       customs.totalShipments = page.totalShipments;
       customs.lastShipment = page.lastShipment;
@@ -506,7 +533,8 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
     let people: Person[] = [];
     let country = lead.country;
     try {
-      if (rank < PEOPLE_SEARCHES) {
+      // Very short names ("E&E") match too many companies to search on.
+      if (rank < PEOPLE_SEARCHES && coreName(lead.company).replace(/ /g, '').length >= 4) {
         const hits = (await searchPeople({ current_employer: coreName(lead.company) }, { meter })).filter(
           (h) =>
             h.linkedin_url &&
@@ -581,10 +609,18 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
       const message = (err as Error).message;
       log(`Could not read ${lead.url}: ${message.slice(0, 80)}`);
       // A dead domain is not worth showing; fall back to the customs record link.
-      const url = /invalid_url/.test(message) ? (lead.customs?.url ?? lead.url) : lead.url;
+      // An unread site stays only if its domain is the company's name.
+      const keep = !/invalid_url/.test(message) && domainMatches(lead.company, lead.url);
+      const url = keep ? lead.url : (lead.customs?.url ?? lead.url);
       put({ ...lead, url, draft: templateDraft(profile, lead) });
     }
   });
+  // A website we did not read is not verified, so it is not shown.
+  for (const lead of ranked()) {
+    if (lead.customs && !lead.url.startsWith(CUSTOMS_SITE) && !toRead.some((l) => l.id === lead.id)) {
+      put({ ...lead, url: lead.customs.url });
+    }
+  }
   // Web-search leads have no customs record, so they are kept only with a verified quote.
   await pool(webCandidates, 4, async (c) => {
     try {

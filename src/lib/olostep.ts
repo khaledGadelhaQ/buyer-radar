@@ -38,6 +38,7 @@ interface RequestOptions {
 /**
  * One Olostep request. With OLOSTEP_CACHE=1, responses are stored on disk by request hash
  * and replayed at 0 credits, so development and demo replays do not spend credits.
+ * OLOSTEP_CACHE=refresh calls the API every time and stores the fresh response.
  */
 export async function olostep<T>(
   method: 'GET' | 'POST',
@@ -49,6 +50,7 @@ export async function olostep<T>(
   if (!key) throw new Error('OLOSTEP_API_KEY is not set');
   const label = opts.label ?? `${method} ${apiPath}`;
   const useCache = process.env.OLOSTEP_CACHE === '1';
+  const storeCache = useCache || process.env.OLOSTEP_CACHE === 'refresh';
   const cacheFile = path.join(
     CACHE_DIR,
     createHash('sha256').update(`${method} ${apiPath} ${JSON.stringify(body ?? null)}`).digest('hex') + '.json',
@@ -86,7 +88,7 @@ export async function olostep<T>(
     }
     const json = (await res.json()) as T & { credits_consumed?: number | null };
     opts.meter?.({ endpoint: label, credits: json.credits_consumed ?? opts.defaultCredits ?? 0, cached: false });
-    if (useCache) {
+    if (storeCache) {
       await mkdir(CACHE_DIR, { recursive: true });
       await writeFile(cacheFile, JSON.stringify(json));
     }
