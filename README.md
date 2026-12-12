@@ -5,8 +5,12 @@
 Built for the *Agents at Work* hackathon with [Olostep](https://www.olostep.com). Problem picked:
 **Lead Finder** (with **Personalized Outreach** folded in), for Pakistani exporters.
 
-**Demo video (70 seconds): [docs/demo.mp4](docs/demo.mp4)**. It is one live run, with the waiting
-part shown at 6x speed.
+## Demo
+
+[![Buyer Radar demo: one live run](docs/demo.gif)](https://github.com/khaledGadelhaQ/buyer-radar/raw/main/docs/demo.mp4)
+
+One live run on a real towel mill's website, with the waiting part sped up. Click the preview for
+the full-quality video (70 seconds, MP4).
 
 ## The problem
 
