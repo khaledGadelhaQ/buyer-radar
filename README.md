@@ -198,6 +198,18 @@ pnpm typecheck
 pnpm build
 ```
 
+### Host a public demo
+
+The app deploys on Vercel as it is. Set two environment variables there: `OLOSTEP_API_KEY` and
+`PUBLIC_DEMO=1`. With `PUBLIC_DEMO=1`:
+
+- Two finished runs ship with the app and open with no credits (the links under the form).
+- Each visitor gets two live runs, and live runs stop while the account has under 450 credits.
+- The weekly watch is switched off, so strangers cannot create monitors that send email.
+
+New runs are kept in the server's temporary folder there, so a link to a new run may stop working
+later. The two sample runs always work.
+
 ## Layout
 
 ```

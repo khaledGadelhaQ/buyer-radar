@@ -13,6 +13,17 @@ const RETRY_STATUS = new Set([429, 500, 502, 503, 504]);
 
 export type Meter = (call: OlostepCall) => void;
 
+/** Credits left on the account. */
+export async function creditsLeft(): Promise<number> {
+  const res = await fetch('https://api.olostep.com/user/credits/info', {
+    headers: { Authorization: `Bearer ${process.env.OLOSTEP_API_KEY}` },
+    signal: AbortSignal.timeout(10_000),
+  });
+  const body = (await res.json()) as { credits?: number };
+  if (!res.ok || typeof body.credits !== 'number') throw new Error(`Olostep credits check failed with ${res.status}`);
+  return body.credits;
+}
+
 export class OlostepError extends Error {
   constructor(
     public status: number,

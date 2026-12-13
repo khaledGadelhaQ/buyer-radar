@@ -12,6 +12,10 @@ const Input = z.object({ runId: z.string().max(16), email: z.email().max(200) })
  * the most leads in this run, so the exporter hears when that competitor gains a new US buyer.
  */
 export async function POST(req: Request) {
+  // A monitor sends email and keeps spending credits, so strangers must not be able to create one.
+  if (process.env.PUBLIC_DEMO === '1') {
+    return Response.json({ error: 'The weekly watch is switched off on the public demo. Run the app yourself to use it.' }, { status: 403 });
+  }
   const parsed = Input.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: 'Enter a valid email address' }, { status: 400 });
   const run = await loadRun(parsed.data.runId);

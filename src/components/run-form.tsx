@@ -94,6 +94,12 @@ export function RunForm({
         >
           {running ? 'Running…' : 'Find buyers'}
         </button>
+        <p className="mt-3 text-[13px] text-ink-2">
+          A live run takes about two minutes. Or open a finished one:{' '}
+          <a className="underline decoration-rule-2 underline-offset-2 hover:text-ink" href="/?run=sampletowel">towel mill, Pakistan</a>
+          {' · '}
+          <a className="underline decoration-rule-2 underline-offset-2 hover:text-ink" href="/?run=sampletea">tea company, Sri Lanka</a>
+        </p>
       </form>
     </Panel>
   );

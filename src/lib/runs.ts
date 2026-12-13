@@ -1,9 +1,16 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import sampleTea from './samples/sampletea.json';
+import sampleTowel from './samples/sampletowel.json';
 import type { Run } from './types';
 
-// shortcut: runs are JSON files on local disk, fine for one machine; move to a database or blob store to host it.
-const DIR = path.join(process.cwd(), 'runs');
+// Finished runs that ship with the app, so a hosted demo can show results without spending credits.
+const SAMPLES: Record<string, Run> = { sampletowel: sampleTowel as unknown as Run, sampletea: sampleTea as unknown as Run };
+
+// shortcut: runs are JSON files on disk. On Vercel only the temp folder is writable and it is not
+// shared between instances, so a link to a new run can stop working; move to a blob store to keep them.
+const DIR = process.env.VERCEL ? path.join(os.tmpdir(), 'runs') : path.join(process.cwd(), 'runs');
 const ID = /^[a-z0-9]{6,16}$/; // also blocks path traversal
 
 export async function saveRun(run: Run): Promise<void> {
@@ -16,6 +23,6 @@ export async function loadRun(id: string): Promise<Run | null> {
   try {
     return JSON.parse(await readFile(path.join(DIR, `${id}.json`), 'utf8')) as Run;
   } catch {
-    return null;
+    return SAMPLES[id] ?? null;
   }
 }
