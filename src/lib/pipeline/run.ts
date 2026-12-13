@@ -41,13 +41,18 @@ const MAX_SUPPLIER_PAGES = 24;
 const MAX_BUYERS = 24;
 /** A competitor counts only if this share of its listed shipments is the exporter's product. */
 const MIN_PRODUCT_SHARE = 0.3;
-const PEOPLE_SEARCHES = 6; // 40 credits each when people are found, 0 when not
-const SITE_READS = 12; // 11 credits each
+// The public demo (PUBLIC_DEMO=1) runs lean: a request there must end within 300 seconds, and
+// strangers spend the credits. Measured there with the full budgets: 3 markets, 237 s, 785 credits.
+const LEAN = process.env.PUBLIC_DEMO === '1';
+const PEOPLE_SEARCHES = LEAN ? 3 : 6; // 40 credits each when people are found, 0 when not
+const SITE_READS = LEAN ? 8 : 12; // 11 credits each
+/** After this long, no new site read or people search starts; those leads keep their record and a plain draft. */
+const SOFT_DEADLINE_MS = LEAN ? 170_000 : 600_000;
 const WEB_LEADS_PER_MARKET = 4;
 const REGISTER_LEADS_PER_MARKET = 10;
 // Each register market (UK, Canada) gets its own smaller budget, so it does not take the US one.
-const REGISTER_PEOPLE_SEARCHES = 3;
-const REGISTER_SITE_READS = 6;
+const REGISTER_PEOPLE_SEARCHES = LEAN ? 1 : 3;
+const REGISTER_SITE_READS = LEAN ? 4 : 6;
 
 // Not buyers: marketplaces, directories, social and reference sites.
 const BLOCKED_DOMAINS = [
@@ -414,6 +419,7 @@ export function quoteInText(quote: string, text: string): boolean {
 
 export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
   const startedAt = new Date().toISOString();
+  const late = () => Date.now() - Date.parse(startedAt) > SOFT_DEADLINE_MS;
   const calls: OlostepCall[] = [];
   const leads = new Map<string, Lead>();
   let step: StepId = 'profile';
@@ -654,7 +660,7 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
     let country = lead.country;
     try {
       // Very short names ("E&E") match too many companies to search on.
-      if (rank < searches && coreName(lead.company).replace(/ /g, '').length >= 4) {
+      if (rank < searches && !late() && coreName(lead.company).replace(/ /g, '').length >= 4) {
         const hits = (await searchPeople({ current_employer: coreName(lead.company) }, { meter })).filter(
           (h) =>
             h.linkedin_url &&
@@ -702,6 +708,7 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
   begin('draft', `Reading ${toRead.length + webCandidates.length} buyer sites`);
   await pool(toRead, 6, async (lead) => {
     try {
+      if (late()) throw new Error('skipped, the run is out of time');
       const [text, extracted] = await Promise.all([
         readSite(lead.url, meter).catch(() => null),
         readSite(lead.url, meter, siteSchema(profile, lead)),

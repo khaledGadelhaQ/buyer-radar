@@ -28,7 +28,7 @@ let busy = false;
 
 // Public demo (PUBLIC_DEMO=1): anyone can press the button, and every run spends credits.
 // shortcut: per-visitor count lives in memory per server instance; use a shared store for a real limit.
-const DEMO_MIN_CREDITS = Number(process.env.DEMO_MIN_CREDITS ?? 450); // one run costs up to about 400
+const DEMO_MIN_CREDITS = Number(process.env.DEMO_MIN_CREDITS ?? 550); // a lean three-market run costs up to about 500
 const DEMO_RUNS_PER_VISITOR = 2;
 const runsByVisitor = new Map<string, number>();
 const SAMPLE_HINT = 'Open one of the sample runs under the form, or run the app yourself from the GitHub repo.';
