@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { googleSearch, scrape, search, searchPeople, type Meter } from '../olostep';
+import { canadaImporters, ukImporters, type RegisterImporter } from './registers';
 import type {
   BuyerType,
   CustomsRecord,
@@ -43,6 +44,10 @@ const MIN_PRODUCT_SHARE = 0.3;
 const PEOPLE_SEARCHES = 6; // 40 credits each when people are found, 0 when not
 const SITE_READS = 12; // 11 credits each
 const WEB_LEADS_PER_MARKET = 4;
+const REGISTER_LEADS_PER_MARKET = 10;
+// Each register market (UK, Canada) gets its own smaller budget, so it does not take the US one.
+const REGISTER_PEOPLE_SEARCHES = 3;
+const REGISTER_SITE_READS = 6;
 
 // Not buyers: marketplaces, directories, social and reference sites.
 const BLOCKED_DOMAINS = [
@@ -101,6 +106,12 @@ const PROFILE_SCHEMA = {
       description:
         'One to three short generic names for the main products, as a shipping bill of lading would describe them, lower case, e.g. "terry towels", "soccer balls", "surgical scissors"',
     },
+    hs_codes: {
+      type: 'array',
+      items: { type: 'string' },
+      description:
+        'One or two six-digit Harmonized System (HS) codes for the main product, digits only, most specific first, e.g. "630260" for cotton terry towels, "090240" for black tea in bulk',
+    },
     competitor_countries: {
       type: 'array',
       items: { type: 'string' },
@@ -123,6 +134,7 @@ async function readProfile(url: string, meter: Meter): Promise<ExporterProfile> 
     certifications: strings(j.certifications),
     capacity: str(j.capacity) || null,
     searchTerms: strings(j.customs_search_terms, 3).map((t) => t.toLowerCase()),
+    hsCodes: strings(j.hs_codes, 2).map((c) => c.replace(/\D/g, '')).filter((c) => c.length === 6),
     competitorCountries: strings(j.competitor_countries, 4),
     sourcePages: [url],
   };
@@ -268,6 +280,22 @@ const firstSentence = (text: string) => {
   return (end > 0 ? s.slice(0, end + 1) : s).slice(0, 220);
 };
 
+/** The customs or register page that proves the lead; its link until a website of its own is verified. */
+const recordUrl = (lead: Lead): string | undefined => lead.customs?.url ?? lead.register?.url;
+
+/**
+ * Namesake guard for UK and Canadian register leads: the People Search company must be in the same
+ * country and share the postcode or the town with the register address.
+ */
+export function sameRegisterPlace(hq: string, r: { address: string | null; localities: string[]; countryCode: string }): boolean {
+  if (hqCountry(hq) !== r.countryCode || !r.address) return false;
+  const squeeze = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const postcode = squeeze(r.address.split(',').at(-1) ?? '');
+  if (postcode.length >= 5 && squeeze(hq).includes(postcode)) return true;
+  const parts = hq.split(',').map((p) => norm(p));
+  return r.localities.some((town) => norm(town).length >= 4 && parts.includes(norm(town)));
+}
+
 // ---- draft ----
 
 const BUYER_TYPES: BuyerType[] = ['importer', 'wholesaler', 'distributor', 'retailer', 'brand'];
@@ -278,6 +306,10 @@ const toBuyerType = (v: unknown): BuyerType => BUYER_TYPES.find((t) => str(v).to
  * record: it names a product only when the buyer's own record lists it.
  */
 function customsSentence(lead: Lead): string {
+  const r = lead.register;
+  // Register leads: the sentence names the official product description, not the exporter's own term.
+  if (r?.monthsActive) return `UK customs records show ${lead.company} imported ${r.product} in ${r.monthsActive} of the last ${r.period} months.`;
+  if (r) return `Government of Canada trade data lists ${lead.company} among the major importers of ${r.product}${r.year ? ` in ${r.year}` : ''}.`;
   const c = lead.customs;
   const top = c?.matchedSuppliers[0];
   if (!c || !top) return '';
@@ -449,7 +481,64 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
 
   // Other markets: customs data covers US imports only, so use web search there.
   const webCandidates: { url: string; title: string; market: string; query: string }[] = [];
-  for (const market of input.markets.filter((m) => !/^(us|usa|u\.s\.a?\.?|united states( of america)?)$/i.test(m.trim()))) {
+  const otherMarkets = input.markets.filter((m) => !/^(us|usa|u\.s\.a?\.?|united states( of america)?)$/i.test(m.trim()));
+  // The UK and Canada publish which companies import each product, so those markets get proof too.
+  const registerOf = (m: string) => (/^(uk|united kingdom|great britain)$/i.test(m.trim()) ? 'uk' : /^canada$/i.test(m.trim()) ? 'canada' : null);
+  // The register's official description of the HS code must name the exporter's product, or the
+  // code is wrong. Words of 4+ letters match as word starts ("towel" matches "towelling"); the main
+  // product word may be 3 letters ("tea") and then must match as a whole word.
+  const termWords = profile.searchTerms.map((t) => t.toLowerCase().split(/[^a-z]+/).filter(Boolean));
+  const stems = [...new Set(termWords.flat().filter((w) => w.length >= 4).map((w) => w.replace(/s$/, '')))];
+  const mainWord = termWords[0]?.at(-1) ?? '';
+  const namesProduct = (description: string) =>
+    (stems.length > 0 && new RegExp(`\\b(${stems.join('|')})`, 'i').test(description)) ||
+    (mainWord.length === 3 && new RegExp(`\\b${mainWord}s?\\b`, 'i').test(description));
+  const registerLeads: Lead[] = [];
+  const webMarkets: string[] = [];
+  for (const market of otherMarkets) {
+    const kind = registerOf(market);
+    let found: RegisterImporter[] = [];
+    for (const hs of kind ? (profile.hsCodes ?? []) : []) {
+      try {
+        found = kind === 'uk' ? await ukImporters(hs, log) : await canadaImporters(hs, meter, log);
+      } catch (err) {
+        log(`${market} import register lookup failed: ${(err as Error).message.slice(0, 80)}`);
+      }
+      if (found.length && !namesProduct(found[0].record.product)) {
+        log(`HS ${hs} is "${found[0].record.product}", not ${profile.searchTerms[0]}: not used`);
+        found = [];
+      }
+      if (found.length) break;
+    }
+    if (!found.length) {
+      // No register for this market, or nothing usable in it: fall back to web search.
+      if (kind) log(`No import register records for ${market}: using web search`);
+      webMarkets.push(market);
+      continue;
+    }
+    // The Canadian list is alphabetical with equal scores: take an even spread, not just the top.
+    const n = Math.min(REGISTER_LEADS_PER_MARKET, found.length);
+    const picked = kind === 'uk' ? found.slice(0, n) : Array.from({ length: n }, (_, k) => found[Math.floor((k * found.length) / n)]);
+    for (const f of picked) {
+      registerLeads.push({
+        id: `${f.record.countryCode}:${norm(f.name)}:${norm((f.record.address ?? '').split(',').at(-1) ?? '')}`,
+        url: f.record.url,
+        company: f.name,
+        country: f.record.country,
+        buyerType: 'importer',
+        sells: '',
+        fitScore: f.fitScore,
+        reasons: f.reasons,
+        evidence: [{ quote: f.proof, url: f.record.url, source: 'register' }],
+        foundVia: f.record.source,
+        register: f.record,
+        contact: null,
+        people: [],
+        draft: null,
+      });
+    }
+  }
+  for (const market of webMarkets) {
     const query = `${profile.searchTerms[0]} importer wholesale distributor ${market}`;
     try {
       const links = await search(query, { meter, limit: 10, excludeDomains: BLOCKED_DOMAINS });
@@ -548,24 +637,31 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
       draft: null,
     });
   });
+  for (const lead of registerLeads) put(lead);
   done(`${leads.size} buyers scored from customs facts`);
 
   // 4. contacts
   begin('contacts', 'Looking up purchasing staff and websites');
+  // Budgets are per market: rank each lead among the leads of its own market.
+  const market = (l: Lead) => l.register?.country ?? 'United States';
+  const rankInMarket = (lead: Lead, among: Lead[]) => among.filter((l) => market(l) === market(lead)).findIndex((l) => l.id === lead.id);
   await pool(ranked(), 6, async (lead) => {
-    const rank = ranked().findIndex((l) => l.id === lead.id);
+    const rank = rankInMarket(lead, ranked());
+    const searches = lead.register ? REGISTER_PEOPLE_SEARCHES : PEOPLE_SEARCHES;
     let website = '';
     let sells = '';
     let people: Person[] = [];
     let country = lead.country;
     try {
       // Very short names ("E&E") match too many companies to search on.
-      if (rank < PEOPLE_SEARCHES && coreName(lead.company).replace(/ /g, '').length >= 4) {
+      if (rank < searches && coreName(lead.company).replace(/ /g, '').length >= 4) {
         const hits = (await searchPeople({ current_employer: coreName(lead.company) }, { meter })).filter(
           (h) =>
             h.linkedin_url &&
             sameCompany(h.company?.name ?? '', lead.company) &&
-            sameAddress(h.company?.headquarter ?? '', lead.customs?.address ?? null),
+            (lead.register
+              ? sameRegisterPlace(h.company?.headquarter ?? '', lead.register)
+              : sameAddress(h.company?.headquarter ?? '', lead.customs?.address ?? null)),
         );
         people = hits
           .filter((h) => h.full_name && titleRank(h.title ?? '') >= 0)
@@ -576,10 +672,12 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
         website = co?.domain ? `https://${co.domain}` : co?.website && !isBlocked(co.website) ? co.website : '';
         sells = co?.overview ? firstSentence(co.overview) : '';
         const code = hqCountry(co?.headquarter ?? '');
-        if (code && code !== 'US') country = regionNames.of(code) ?? country;
+        if (!lead.register && code && code !== 'US') country = regionNames.of(code) ?? country;
       }
       if (!website) {
-        const place = (lead.customs?.address ?? '').split(',').slice(-3, -1).join(' ');
+        const place = lead.register
+          ? `${lead.register.localities.at(-1) ?? ''} ${lead.register.country}`
+          : (lead.customs?.address ?? '').split(',').slice(-3, -1).join(' ');
         const results = await googleSearch(`${lead.company} ${place}`.trim(), { meter });
         const hit = results.find((r) => !isBlocked(r.link) && domainMatches(lead.company, r.link));
         if (hit) website = new URL(hit.link).origin;
@@ -599,9 +697,8 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
   done(`${[...leads.values()].filter((l) => l.people.length).length} buyers with a named purchasing contact`);
 
   // 5. draft: read each buyer's own site, verify a quote, draft the message.
-  const toRead = ranked()
-    .filter((l) => !l.url.startsWith(CUSTOMS_SITE))
-    .slice(0, SITE_READS);
+  const withSite = ranked().filter((l) => l.url !== recordUrl(l));
+  const toRead = withSite.filter((l) => rankInMarket(l, withSite) < (l.register ? REGISTER_SITE_READS : SITE_READS));
   begin('draft', `Reading ${toRead.length + webCandidates.length} buyer sites`);
   await pool(toRead, 6, async (lead) => {
     try {
@@ -616,7 +713,7 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
         // Wrong website (a namesake). Keep the customs-backed lead, drop the site.
         log(`${lead.url} does not look like ${lead.company}, ignored`);
         // The contacts came from the same company match as the site, so they go too.
-        const noSite = { ...lead, url: lead.customs?.url ?? lead.url, sells: '', people: [], country: 'United States' };
+        const noSite = { ...lead, url: recordUrl(lead) ?? lead.url, sells: '', people: [], country: lead.register?.country ?? 'United States' };
         put({ ...noSite, draft: templateDraft(profile, noSite) });
         return;
       }
@@ -637,15 +734,14 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
       // A dead domain is not worth showing; fall back to the customs record link.
       // An unread site stays only if its domain is the company's name.
       const keep = !/invalid_url/.test(message) && domainMatches(lead.company, lead.url);
-      const url = keep ? lead.url : (lead.customs?.url ?? lead.url);
+      const url = keep ? lead.url : (recordUrl(lead) ?? lead.url);
       put({ ...lead, url, draft: templateDraft(profile, lead) });
     }
   });
   // A website we did not read is not verified, so it is not shown.
   for (const lead of ranked()) {
-    if (lead.customs && !lead.url.startsWith(CUSTOMS_SITE) && !toRead.some((l) => l.id === lead.id)) {
-      put({ ...lead, url: lead.customs.url });
-    }
+    const record = recordUrl(lead);
+    if (record && lead.url !== record && !toRead.some((l) => l.id === lead.id)) put({ ...lead, url: record });
   }
   // Web-search leads have no customs record, so they are kept only with a verified quote.
   await pool(webCandidates, 4, async (c) => {
@@ -686,8 +782,8 @@ export async function runPipeline(input: RunInput, emit: Emit): Promise<Run> {
   // Rank by what the exporter can act on: a buyer we could not reach goes below one we could.
   for (const lead of [...leads.values()]) {
     const reachable = !!lead.contact?.emails.length || lead.people.length > 0;
-    const ownSite = !lead.url.startsWith(CUSTOMS_SITE);
-    const fitScore = lead.customs ? Math.max(0, Math.min(100, lead.fitScore + (reachable ? 5 : 0) - (ownSite ? 0 : 12))) : lead.fitScore;
+    const ownSite = lead.url !== recordUrl(lead);
+    const fitScore = recordUrl(lead) ? Math.max(0, Math.min(100, lead.fitScore + (reachable ? 5 : 0) - (ownSite ? 0 : 12))) : lead.fitScore;
     if (!lead.draft || fitScore !== lead.fitScore) put({ ...lead, fitScore, draft: lead.draft ?? templateDraft(profile, lead) });
   }
   done(`${leads.size} leads ready`);

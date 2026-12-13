@@ -48,7 +48,7 @@ describe('leadsToCsv', () => {
     const lines = leadsToCsv([lead]).split('\r\n');
     expect(lines[0]).toMatch(/^rank,company,url,/);
     expect(lines[1]).toBe(
-      '1,"A, Inc.",https://a.example,United States,importer,90,Towels,"r1\nr2","""We import towels"" (https://a.example/about)",Rival Mills (sample): 12 shipments,40,2026-11-01,yes,https://records.example/a,x@a.example; y@a.example,"Pat Example, Buyer (https://linkedin.example/in/pat)",Hello,"Hi,\nthere"',
+      '1,"A, Inc.",https://a.example,United States,importer,90,Towels,"r1\nr2","""We import towels"" (https://a.example/about)",Rival Mills (sample): 12 shipments,40,2026-11-01,yes,https://records.example/a,,x@a.example; y@a.example,"Pat Example, Buyer (https://linkedin.example/in/pat)",Hello,"Hi,\nthere"',
     );
   });
 });

@@ -1,6 +1,6 @@
 # Buyer Radar
 
-**Paste your website. Get the US importers who already buy what you make, with the customs records that prove it.**
+**Paste your website. Get the importers in the US, UK and Canada who already buy what you make, with the official records that prove it.**
 
 Built for the *Agents at Work* hackathon with [Olostep](https://www.olostep.com). Problem picked:
 **Lead Finder** (with **Personalized Outreach** folded in). It was built for Pakistani exporters
@@ -42,6 +42,7 @@ Nobody reads those records by hand. Buyer Radar does.
 6. **Drafts a first message** that names the buyer's own product line and the customs fact.
 7. **Watches weekly**: an Olostep Monitor checks a competitor's customer list and emails you when a
    new buyer appears.
+8. **Covers the UK and Canada too**, from their governments' own importer records (see below).
 
 Every claim on the screen links to the page it came from. You can download the list as CSV.
 
@@ -78,6 +79,29 @@ exporter), The Coca-Cola Company, Green Shutter Teas, QTrade Teas & Herbs and Ha
 Websites were found for 11 of the 19 and a published email for 4. No named staff passed the
 same-company checks in this run.
 
+### Three markets in one run
+
+The same towel mill with United States, United Kingdom and Canada selected: **31 buyers**, 11 from
+US customs records, 10 from the UK and 10 from Canada.
+
+| Market | Where the proof comes from | What it proves | Example from the run |
+|---|---|---|---|
+| United States | Bills of lading (public customs filings) | Who ships to whom, how often, what | BTG Textiles: 111 shipments from a competitor |
+| United Kingdom | HMRC's public trade API: which company imported which commodity code, month by month | The company imports the product, how regularly, and how specialised it is | Exclusive Linens: imported HS 630260 in 12 of 12 months; 4 of its 5 product lines are household linen |
+| Canada | The Government of Canada's Canadian Importers Database: the major importers of each product | The company is one of the importers that make up 80% of Canada's imports of the product | Eden Textile: major importer of HS 630260 in 2024 |
+
+The UK and Canadian records name the importer and the product, not the supplier or the volume, so
+those leads score a little below a US lead with a proven link to a competitor. In this run a
+website was verified for 5 UK and 3 Canadian buyers, an email found for 3 and 1, and purchasing
+staff for one UK and two Canadian buyers. If a register has nothing usable for the product, that
+market falls back to web search.
+
+The Sri Lankan tea company with the same three markets: **39 buyers**, among them Whittard, Ahmad
+Tea, Twinings and Tata Consumer Products in the UK, and DAVIDsTEA and Lipton in Canada.
+
+Germany, the Gulf states and Australia publish trade statistics without company names, so those
+markets use web search and are marked "web search" on the screen.
+
 ## How Olostep is used
 
 Olostep is the whole data layer and the reasoning layer. The app has one API key and no other
@@ -91,7 +115,8 @@ model provider.
 | Find staff | `POST /v1/searches` with `category: people` | Returns people at the company with title and LinkedIn URL, plus the company's domain and address, which we use to reject namesakes |
 | Find the buyer's website | `@olostep/google-search` parser again | Company name plus city from the customs address |
 | Read the buyer's site and draft | `POST /v1/scrapes` (markdown) and `POST /v1/scrapes` with `llm_extract` | The schema's field descriptions carry the writing brief, so one call returns what they sell, a word-for-word quote, a relevance check and the email |
-| Other markets | `POST /v1/searches` (web) | Outside the US there is no customs page, so we fall back to web search and mark those leads as unproven |
+| Canada's importer list | `POST /v1/scrapes` (markdown) | The government page for the product's HS code, read as a table of company, city, province and postal code |
+| Other markets | `POST /v1/searches` (web) | Germany, the Gulf and Australia publish no importer names, so we fall back to web search and mark those leads as unproven |
 | Weekly watch | `POST /v1/monitors` | Plain-language query, weekly schedule, email alert. No cron or server of our own |
 
 The client is a small typed wrapper over `fetch` in [`src/lib/olostep.ts`](src/lib/olostep.ts):
@@ -139,6 +164,15 @@ pages. It reads only pages that the site's `robots.txt` allows, does not use the
 pages, reads at most 48 pages per run, and links every fact back to the page so the user can check
 it at the source.
 
+UK importer records come from HMRC's public trade API (`api.uktradeinfo.com`, no key needed). It
+is a JSON API, so the app calls it directly, a handful of requests per run. Canadian records come
+from one page per run of the Canadian Importers Database on `ised-isde.canada.ca`, whose
+`robots.txt` does not disallow it.
+
+The product is matched to these registers by its HS code, which the agent proposes when it reads
+your site. The code is used only if the register's official description of it names your product;
+otherwise that market is skipped.
+
 ## Run it
 
 Needs Node 20 or newer, pnpm, and an Olostep API key.
@@ -169,6 +203,7 @@ pnpm build
 ```
 src/lib/olostep.ts            Olostep client: scrape, parsers, search, people search, monitors
 src/lib/pipeline/customs.ts   customs page parser, product matching, fit score
+src/lib/pipeline/registers.ts UK (HMRC) and Canada importer registers
 src/lib/pipeline/run.ts       the pipeline
 src/app/api/run/route.ts      POST: runs the pipeline, streams events as NDJSON
 src/app/api/watch/route.ts    POST: creates the weekly Olostep Monitor
@@ -178,7 +213,10 @@ docs/design.md                design notes: approaches considered, rules, limits
 
 ## Limits
 
-- US imports by sea only. Some importers ask Customs to hide their name.
+- US records cover imports by sea only. Some importers ask Customs to hide their name.
+- UK and Canadian records do not name the supplier or the volume. The Canadian list is yearly
+  (2024 now), alphabetical, and has only the larger importers.
+- The demo video shows the US flow; UK and Canada were added after it was recorded.
 - Company names on customs records are messy, so some leads have no website or contact.
 - It does not send email. You copy the draft, edit it, and send it yourself.
 - Runs are stored as files on the server's disk and there are no user accounts. It is built to run
@@ -186,7 +224,7 @@ docs/design.md                design notes: approaches considered, rules, limits
 
 ## What comes next
 
-- EU and UK buyers from their own public trade data.
+- More markets with public importer data (for example India and Mexico).
 - A weekly digest: new buyers of your competitors, and buyers whose imports from a competitor
   dropped (a supplier relationship that may be ending).
 - Send from the exporter's own mailbox and track replies.

@@ -114,7 +114,7 @@ export default function Page() {
       <header className="border-b border-ink bg-sheet">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-baseline gap-x-4 gap-y-1 px-4 py-3 sm:px-6">
           <h1 className="font-serif text-[26px] font-bold leading-none tracking-tight">Buyer Radar</h1>
-          <p className="text-[14px] text-ink-2">Finds the US importers already buying what you make, from public customs records. Every claim links to its source.</p>
+          <p className="text-[14px] text-ink-2">Finds the importers in the US, UK and Canada already buying what you make, from public customs records. Every claim links to its source.</p>
           {fixture && (
             <span className="-rotate-2 border-2 border-stamp px-1.5 py-px font-mono text-[12px] font-medium text-stamp">Sample data</span>
           )}

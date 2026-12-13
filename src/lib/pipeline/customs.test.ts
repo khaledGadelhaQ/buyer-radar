@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { competitorQueries, domainMatches, emailsIn, quoteInText, sameAddress, titleRank, usState } from './run';
+import { competitorQueries, domainMatches, emailsIn, quoteInText, sameAddress, sameRegisterPlace, titleRank, usState } from './run';
+import { monthLabel, parseCanadaReport, ukCandidates, ukScore, type UkImportRow } from './registers';
 import { formatDate, fitScore, looksLikeBuyer, monthsSince, parseTradePage, productClaim, productMatch, productMatcher, productProof } from './customs';
 
 const fixture = (name: string) => readFileSync(path.join(__dirname, '__fixtures__', name), 'utf8');
@@ -188,5 +189,48 @@ describe('competitorQueries', () => {
       'site:importyeti.com/supplier cashew nuts',
       'site:importyeti.com/supplier pepper',
     ]);
+  });
+});
+
+describe('importer registers (UK, Canada)', () => {
+  const trader = (id: number, name: string) => ({ TraderId: id, CompanyName: name, Address1: 'UNIT 4', Address2: 'MILL ROAD', Address3: 'OLDHAM', PostCode: 'OL8 3EJ' });
+  const row = (id: number, name: string, month: number): UkImportRow => ({ TraderId: id, CommodityId: 63026000, MonthId: month, Trader: trader(id, name) });
+
+  it('ranks UK importers by how many months they imported the product', () => {
+    const overseas: UkImportRow = { TraderId: 3, CommodityId: 63026000, MonthId: 202610, Trader: { TraderId: 3, CompanyName: 'FAR AWAY BV', Address1: 'HM REVENUE AND CUSTOMS', Address2: 'RUBY HOUSE', PostCode: 'AB10 1ZP' } };
+    const rows = [row(1, 'ONE OFF LTD', 202608), row(2, 'REGULAR LINENS LTD', 202608), row(2, 'REGULAR LINENS LTD', 202609), row(2, 'REGULAR LINENS LTD', 202610), overseas];
+    const { period, latest, traders } = ukCandidates(rows);
+    expect(period).toBe(3);
+    expect(latest).toBe(202610);
+    expect(traders[0]).toMatchObject({ name: 'Regular Linens Ltd', months: 3, lastMonth: 202610, address: 'Unit 4, Mill Road, Oldham, OL8 3EJ', localities: ['Mill Road', 'Oldham'] });
+    expect(traders[1]).toMatchObject({ name: 'One Off Ltd', months: 1 });
+    // A firm registered care of HMRC has no UK address and is left out.
+    expect(traders.length).toBe(2);
+    expect(monthLabel(202610)).toBe('Oct 2026');
+  });
+
+  it('scores a regular specialist above a supermarket that also imports the product', () => {
+    const specialist = ukScore({ months: 11, period: 11, recent: true, sameLines: 5, allLines: 10 });
+    const supermarket = ukScore({ months: 11, period: 11, recent: true, sameLines: 9, allLines: 378 });
+    expect(specialist).toBe(80);
+    expect(supermarket).toBe(60);
+    expect(ukScore({ months: 2, period: 11, recent: false, sameLines: 0, allLines: 0 })).toBe(34);
+  });
+
+  it('reads the Canadian list of major importers', () => {
+    const report = parseCanadaReport(fixture('canada.md'), '630260');
+    expect(report.year).toBe(2024);
+    expect(report.product).toMatch(/^toilet and kitchen linen, of terry towelling/);
+    expect(report.share).toEqual({ companies: 23, percent: 80.36 });
+    expect(report.importers.length).toBe(19);
+    expect(report.importers[0]).toEqual({ name: 'BOUTIQUE LINEN CHEST', city: 'Laval', province: 'Quebec', postcode: 'H7L 5X8' });
+  });
+
+  it('ties a People Search company to a register entry only in the same country and place', () => {
+    const uk = { address: 'Unit 4, Mill Road, Oldham, OL8 3EJ', localities: ['Mill Road', 'Oldham'], countryCode: 'GB' };
+    expect(sameRegisterPlace('Bell Mill, Oldham, England, OL8 3EJ, GB', uk)).toBe(true);
+    expect(sameRegisterPlace('1 High Street, Oldham, England, GB', uk)).toBe(true);
+    expect(sameRegisterPlace('1 High Street, Leeds, England, LS1 4AP, GB', uk)).toBe(false);
+    expect(sameRegisterPlace('Oldham Road, Austin, TX, 78701, US', uk)).toBe(false);
   });
 });

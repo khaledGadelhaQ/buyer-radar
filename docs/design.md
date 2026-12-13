@@ -46,6 +46,7 @@ Fixed steps, in code. The model is used only where language understanding is nee
 |---|---|---|---|
 | profile | Read the exporter's site: products, certifications, short product names as a bill of lading would write them | `/scrapes` + `llm_extract` | yes |
 | discover | Find makers of the same product on the customs site, in the exporter's country and in the countries the profile step named as the largest shippers of that product to the US (nothing hard-coded), then read each one's customer list | `/scrapes` + `@olostep/google-search` parser, then `/scrapes` per competitor | no |
+| registers | UK: ask HMRC's public trade API which companies imported the product's HS code in the last 12 months, and how specialised each is. Canada: read the government's list of major importers of that HS code | direct JSON calls (UK); `/scrapes` (Canada) | no |
 | qualify | Read each buyer's own import record. Keep it only if the record lists the product. Score from the facts | `/scrapes` per buyer | no |
 | contacts | Find staff and the company website | `/searches` (people), `@olostep/google-search` parser | no |
 | draft | Read the buyer's site, check it is the right company, quote it, write the message | `/scrapes` (markdown) + `/scrapes` + `llm_extract` | yes |

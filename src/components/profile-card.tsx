@@ -62,6 +62,7 @@ export function ProfileCard({ profile }: { profile: ExporterProfile }) {
                       <span className="font-mono text-[13px]">{t}</span>
                     </span>
                   ))}
+                  {profile.hsCodes?.length ? <span className="text-ink-2"> · HS {profile.hsCodes.join(', ')}</span> : null}
                   {profile.competitorCountries?.length ? (
                     <span className="text-ink-2"> · competitors in {profile.competitorCountries.join(', ')}</span>
                   ) : null}

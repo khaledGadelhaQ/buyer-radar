@@ -13,7 +13,7 @@ export interface Evidence {
   /** Page the quote came from. */
   url: string;
   /** 'customs' = a US customs record (fact line built from the record page); 'website' = the buyer's own site. */
-  source?: 'customs' | 'website';
+  source?: 'customs' | 'register' | 'website';
 }
 
 /** One supplier a buyer imports from, per US customs records. */
@@ -55,6 +55,8 @@ export interface ExporterProfile {
   capacity: string | null;
   /** Short generic product terms used to search customs records, e.g. "terry towels". */
   searchTerms: string[];
+  /** Six-digit HS codes of the main product, used to look it up in government importer registers. */
+  hsCodes?: string[];
   /** Countries whose makers of the same product were searched as competitors. A search hint only. */
   competitorCountries?: string[];
   /** Pages of the exporter's site the profile was read from. */
@@ -82,6 +84,31 @@ export interface Draft {
   body: string;
 }
 
+/** A government importer register entry: official proof that the company imports the product. */
+export interface RegisterRecord {
+  /** "HMRC importer records (UK)" or "Canadian Importers Database". */
+  source: string;
+  country: string;
+  countryCode: string;
+  /** Public page or API address where the record can be checked. */
+  url: string;
+  address: string | null;
+  /** Town or city names from the address, used to tell the company from a namesake. */
+  localities: string[];
+  /** HS code and the official description of that product. */
+  code: string;
+  product: string;
+  /** UK: months in which it imported the product, out of `period` months on record. */
+  monthsActive?: number;
+  period?: number;
+  lastMonth?: string;
+  /** UK: its product lines in the same HS heading, and all its product lines, in the latest month. */
+  sameLines?: number;
+  allLines?: number;
+  /** Canada: year of the list of major importers. */
+  year?: number;
+}
+
 export interface Lead {
   /** Stable id: the buyer's domain. */
   id: string;
@@ -99,6 +126,8 @@ export interface Lead {
   foundVia: string;
   /** Set for leads found through US customs records. */
   customs?: CustomsRecord;
+  /** Set for UK and Canadian buyers, which come from a government importer register. */
+  register?: RegisterRecord;
   contact: Contact | null;
   people: Person[];
   draft: Draft | null;

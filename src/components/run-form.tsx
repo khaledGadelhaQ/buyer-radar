@@ -5,7 +5,9 @@ import type { RunInput } from '@/lib/types';
 import { Panel } from './panel';
 
 const US = 'United States';
-const MARKETS = ['United States', 'United Kingdom', 'Germany', 'United Arab Emirates', 'Saudi Arabia', 'Canada', 'Australia'];
+const MARKETS = ['United States', 'United Kingdom', 'Canada', 'Germany', 'United Arab Emirates', 'Saudi Arabia', 'Australia'];
+/** Markets whose buyers come with official import records. The rest publish none. */
+const PROVEN = new Set(['United States', 'United Kingdom', 'Canada']);
 
 export function RunForm({
   initial,
@@ -57,8 +59,9 @@ export function RunForm({
             Target markets <span className="font-normal text-ink-2">(up to 3)</span>
           </legend>
           <p id="markets-hint" className="mb-2 text-[12px] leading-snug text-ink-2">
-            United States buyers come from US customs records and are always included. Other markets are found by web
-            search and have fewer details.
+            United States buyers come from US customs records and are always included. United Kingdom and Canada
+            buyers come from their governments' importer records. The other markets publish no importer names, so
+            they are found by web search and have fewer details.
           </p>
           <div className="flex flex-wrap gap-1.5">
             {MARKETS.map((m) => {
@@ -77,6 +80,7 @@ export function RunForm({
                   } ${m === US ? 'cursor-default' : 'disabled:cursor-not-allowed disabled:border-rule disabled:text-ink-2/60 disabled:hover:border-rule'}`}
                 >
                   {m}
+                  {!PROVEN.has(m) && <span className={on ? 'text-white/70' : 'text-ink-2'}> · web search</span>}
                 </button>
               );
             })}

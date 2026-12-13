@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { CUSTOMS_SITE, formatDate } from '@/lib/pipeline/customs';
-import type { CustomsRecord, Lead, SupplierLink } from '@/lib/types';
+import type { CustomsRecord, Lead, RegisterRecord, SupplierLink } from '@/lib/types';
 import { ExtLink, shortUrl } from './ext-link';
 
 const TYPE_LABEL: Record<Lead['buyerType'], string> = {
@@ -106,8 +106,65 @@ function CustomsBlock({ c }: { c: CustomsRecord }) {
   );
 }
 
-/** True when no website of the company's own was found: the link is still its customs record. */
-const hasNoSite = (l: Lead) => l.url.startsWith(CUSTOMS_SITE);
+/** UK and Canada: the government importer register entry that proves the company imports the product. */
+function RegisterBlock({ r }: { r: RegisterRecord }) {
+  return (
+    <div className="border border-rule-2 bg-white px-3 py-2.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h4 className="text-[13px] font-semibold">{r.source}</h4>
+        <span className="max-w-full truncate font-mono text-[12px]">
+          <ExtLink href={r.url}>Open the record</ExtLink>
+        </span>
+      </div>
+      <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[13px]">
+        {r.address && (
+          <>
+            <dt className="text-ink-2">Address</dt>
+            <dd>{r.address}</dd>
+          </>
+        )}
+        <dt className="text-ink-2">Product</dt>
+        <dd>
+          <span className="font-mono">HS {r.code}</span> · {r.product}
+        </dd>
+        {r.monthsActive != null && (
+          <>
+            <dt className="text-ink-2">Imported in</dt>
+            <dd>
+              <span className="font-mono">{r.monthsActive}</span> of the last <span className="font-mono">{r.period}</span> months on record
+              {r.lastMonth ? `, latest ${r.lastMonth}` : ''}
+            </dd>
+          </>
+        )}
+        {r.allLines ? (
+          <>
+            <dt className="text-ink-2">Product lines</dt>
+            <dd>
+              <span className="font-mono">{r.sameLines}</span> of <span className="font-mono">{r.allLines.toLocaleString('en-US')}</span> in this product
+              group
+            </dd>
+          </>
+        ) : null}
+        {r.year != null && (
+          <>
+            <dt className="text-ink-2">Listed</dt>
+            <dd>
+              Major importer in <span className="font-mono">{r.year}</span>
+            </dd>
+          </>
+        )}
+      </dl>
+      <p className="mt-2 text-[12px] leading-snug text-ink-2">
+        This register names the importer and the product. It does not name the supplier or the volume.
+      </p>
+    </div>
+  );
+}
+
+/** True when no website of the company's own was found: the link is still its customs or register record. */
+const hasNoSite = (l: Lead) => l.url.startsWith(CUSTOMS_SITE) || l.url === l.register?.url;
+
+const SOURCE_LABEL = { customs: 'US customs record', register: 'Import register', website: 'Their website' } as const;
 
 const matchedShipments = (l: Lead) => l.customs?.matchedSuppliers.reduce((n, s) => n + s.shipments, 0) ?? 0;
 
@@ -122,6 +179,11 @@ function Detail({ lead, running, id }: { lead: Lead; running: boolean; id: strin
           <CustomsBlock c={lead.customs} />
         </div>
       )}
+      {lead.register && (
+        <div className="@3xl:col-span-2">
+          <RegisterBlock r={lead.register} />
+        </div>
+      )}
 
       <Part title="Why it fits">
         <ul className="list-disc space-y-0.5 pl-4 text-[14px] marker:text-ink-2">
@@ -129,7 +191,7 @@ function Detail({ lead, running, id }: { lead: Lead; running: boolean; id: strin
             <li key={i}>{r}</li>
           ))}
         </ul>
-        {!lead.customs && (
+        {!lead.customs && !lead.register && (
           <p className="mt-1.5 text-[12px] text-ink-2">
             Found via <span className="font-mono">{lead.foundVia}</span>
           </p>
@@ -144,10 +206,10 @@ function Detail({ lead, running, id }: { lead: Lead; running: boolean; id: strin
             {lead.evidence.map((e, i) => (
               <li key={i}>
                 {e.source && (
-                  <p className="mb-0.5 text-[12px] text-ink-2">{e.source === 'customs' ? 'US customs record' : 'Their website'}</p>
+                  <p className="mb-0.5 text-[12px] text-ink-2">{SOURCE_LABEL[e.source]}</p>
                 )}
                 <blockquote
-                  className={`border-l-2 border-navy pl-2.5 leading-snug [overflow-wrap:anywhere] ${e.source === 'customs' ? 'font-mono text-[12px]' : 'font-serif text-[15px]'}`}
+                  className={`border-l-2 border-navy pl-2.5 leading-snug [overflow-wrap:anywhere] ${e.source === 'website' ? 'font-serif text-[15px]' : 'font-mono text-[12px]'}`}
                 >
                   {e.quote}
                 </blockquote>
@@ -323,6 +385,17 @@ export function LeadsTable({ leads, running }: { leads: Lead[]; running: boolean
                   {matchedShipments(lead) > 0 && (
                     <span className="block text-[12px] text-go" title="Shipments from your competitors, per US customs records">
                       <span className="font-mono">{matchedShipments(lead).toLocaleString('en-US')}</span> shipments from rivals
+                    </span>
+                  )}
+                  {lead.register && (
+                    <span className="block text-[12px] text-go" title={lead.register.source}>
+                      {lead.register.monthsActive != null ? (
+                        <>
+                          imported in <span className="font-mono">{lead.register.monthsActive}</span> of <span className="font-mono">{lead.register.period}</span> months
+                        </>
+                      ) : (
+                        <>major importer{lead.register.year ? ` ${lead.register.year}` : ''}</>
+                      )}
                     </span>
                   )}
                 </span>
