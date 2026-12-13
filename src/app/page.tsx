@@ -40,8 +40,13 @@ export default function Page() {
     setLoadingSaved(true);
     fetch(`/api/runs/${encodeURIComponent(id)}`)
       .then(async (res) => {
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(typeof body.error === 'string' ? body.error : `The server answered ${res.status}.`);
+        let body = await res.json().catch(() => ({}));
+        // A hosted server may not keep new runs; this browser kept its own copy when the run finished.
+        if (!res.ok) {
+          const kept = window.localStorage.getItem(`run:${id}`);
+          if (!kept) throw new Error(typeof body.error === 'string' ? body.error : `The server answered ${res.status}.`);
+          body = JSON.parse(kept);
+        }
         const run = body as Run;
         setInput(run.input);
         dispatch({ type: 'done', run });
@@ -73,7 +78,14 @@ export default function Page() {
       if (!line.trim()) return;
       const e = JSON.parse(line) as RunEvent;
       dispatch(e);
-      if (e.type === 'done') window.history.replaceState(null, '', `?run=${encodeURIComponent(e.run.id)}`);
+      if (e.type === 'done') {
+        window.history.replaceState(null, '', `?run=${encodeURIComponent(e.run.id)}`);
+        try {
+          window.localStorage.setItem(`run:${e.run.id}`, JSON.stringify(e.run));
+        } catch {
+          // storage full or blocked: the run still shows, it just will not survive a reload
+        }
+      }
       if (e.type === 'done' || e.type === 'error') finished = true;
     };
 

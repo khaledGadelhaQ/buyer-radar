@@ -7,6 +7,11 @@ Built for the *Agents at Work* hackathon with [Olostep](https://www.olostep.com)
 and works for an exporter in any country: tested on a towel mill in Lahore and a tea company in
 Sri Lanka.
 
+## Live demo
+
+**https://buyer-radar-lyart.vercel.app** Open one of the two finished runs under the form (no
+waiting), or paste an exporter's website for a live run of about three minutes.
+
 ## Demo
 
 [![Buyer Radar demo: one live run](docs/demo.gif)](https://github.com/khaledGadelhaQ/buyer-radar/raw/main/docs/demo.mp4)
@@ -209,8 +214,8 @@ The app deploys on Vercel as it is. Set two environment variables there: `OLOSTE
   300-second limit.
 - The weekly watch is switched off, so strangers cannot create monitors that send email.
 
-New runs are kept in the server's temporary folder there, so a link to a new run may stop working
-later. The two sample runs always work.
+New runs are not kept on the server there. The browser that made a run keeps its own copy, so a
+reload works, but the link will not open for someone else. The two sample runs always work.
 
 ## Layout
 
