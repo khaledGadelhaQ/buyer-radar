@@ -9,15 +9,23 @@ Sri Lanka.
 
 ## Live demo
 
-**https://buyer-radar-lyart.vercel.app** Open one of the two finished runs under the form (no
-waiting), or paste an exporter's website for a live run of about three minutes.
+**https://buyer-radar-lyart.vercel.app**
+
+- Finished runs, no waiting: [towel mill, Pakistan](https://buyer-radar-lyart.vercel.app/?run=sampletowel)
+  (31 buyers) and [tea company, Sri Lanka](https://buyer-radar-lyart.vercel.app/?run=sampletea)
+  (39 buyers). Open any buyer with the arrow on the right to see its record, the reasons and the
+  draft email.
+- Live run: paste the website of a company that exports goods and pick up to three markets. It
+  takes about three minutes. Each visitor gets two live runs, because every run spends Olostep
+  credits.
 
 ## Demo
 
 [![Buyer Radar demo: one live run](docs/demo.gif)](https://github.com/khaledGadelhaQ/buyer-radar/raw/main/docs/demo.mp4)
 
 One live run on a real towel mill's website, with the waiting part sped up. Click the preview for
-the full-quality video (70 seconds, MP4).
+the full-quality video (70 seconds, MP4). The video shows the US flow; the UK and Canada were added
+after it was recorded and are in the live demo.
 
 ## The problem
 
@@ -29,6 +37,9 @@ The proof of who really buys is public. Every sea shipment into the United State
 US Customs, and the filing names the foreign supplier and the US importer. If a US company already
 imports terry towels from three mills in Pakistan and India, it is a real towel buyer, and it
 already knows how to buy from South Asia.
+
+The UK and Canada publish similar proof: their governments name the companies that import each
+product.
 
 Nobody reads those records by hand. Buyer Radar does.
 
@@ -51,7 +62,7 @@ Nobody reads those records by hand. Buyer Radar does.
 
 Every claim on the screen links to the page it came from. You can download the list as CSV.
 
-## A real run
+## A real run (United States)
 
 Input: the public website of a towel mill in Lahore. Nothing else.
 
@@ -107,6 +118,9 @@ Tea, Twinings and Tata Consumer Products in the UK, and DAVIDsTEA and Lipton in 
 Germany, the Gulf states and Australia publish trade statistics without company names, so those
 markets use web search and are marked "web search" on the screen.
 
+On the hosted demo, the same three-market run was measured at 2 min 49 s and 476 credits: 36 buyers
+(16 US, 10 UK, 10 Canada).
+
 ## How Olostep is used
 
 Olostep is the whole data layer and the reasoning layer. The app has one API key and no other
@@ -130,7 +144,7 @@ the screen, and an optional disk cache for development.
 
 ### Credits per run
 
-The run above, measured:
+The United States run above, measured:
 
 | Endpoint | Calls | Credits | Used for |
 |---|---|---|---|
@@ -141,6 +155,9 @@ The run above, measured:
 | **Total** | **84** | **390** | |
 
 People Search is most of the cost. `PEOPLE_SEARCHES` in `src/lib/pipeline/run.ts` sets how many buyers get it; with it at 0 a run costs about 150 credits.
+
+Each extra market adds its own staff lookups and site reads. A three-market run with the full
+budgets was measured at 785 credits; the hosted demo uses smaller budgets and came to 476.
 
 The live panel in the app shows calls and credits per endpoint as the run goes.
 
@@ -161,6 +178,10 @@ tests:
 - A quote from a website is shown only if those exact words are in the page text.
 - Emails come only from the buyer's own site. None are guessed.
 - The customs sentence in the draft is fixed text built from the record, not written by the model.
+- A UK or Canadian record is used only if the official description of the HS code names your
+  product. Its score is arithmetic on the record too: how regularly, how recently, how specialised.
+- For a UK or Canadian buyer, a person is shown only when People Search ties them to a company with
+  the same name in the same postcode or town.
 
 ## About the data source
 
@@ -227,6 +248,7 @@ src/lib/pipeline/run.ts       the pipeline
 src/app/api/run/route.ts      POST: runs the pipeline, streams events as NDJSON
 src/app/api/watch/route.ts    POST: creates the weekly Olostep Monitor
 src/app/page.tsx              the screen
+src/lib/samples/              the two finished runs that ship with the app
 docs/design.md                design notes: approaches considered, rules, limits
 ```
 
@@ -235,11 +257,12 @@ docs/design.md                design notes: approaches considered, rules, limits
 - US records cover imports by sea only. Some importers ask Customs to hide their name.
 - UK and Canadian records do not name the supplier or the volume. The Canadian list is yearly
   (2024 now), alphabetical, and has only the larger importers.
-- The demo video shows the US flow; UK and Canada were added after it was recorded.
 - Company names on customs records are messy, so some leads have no website or contact.
 - It does not send email. You copy the draft, edit it, and send it yourself.
-- Runs are stored as files on the server's disk and there are no user accounts. It is built to run
-  on one machine for one business.
+- There are no user accounts, and runs are stored as files on the server's disk. The hosted demo
+  does not keep new runs at all.
+- Tested end to end on two exporters (towels, tea). A product with vague customs descriptions may
+  give a thin list.
 
 ## What comes next
 
